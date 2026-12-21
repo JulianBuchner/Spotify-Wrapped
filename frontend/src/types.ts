@@ -51,13 +51,21 @@ export interface PlaylistInfo {
 }
 
 export interface RecentPlay {
+  id: string;
   playedAt: string;
   spotifyUri: string;
   trackName: string;
   artistName: string;
-  albumName: string;
+  albumName: string | null;
   contextType: string | null;
   playlistName: string | null;
+}
+
+/** One page of /api/recently-played. `total` only comes with the first page. */
+export interface RecentPlaysPage {
+  data: RecentPlay[];
+  nextCursor: string | null;
+  total?: number;
 }
 
 export interface ForgottenTrack {

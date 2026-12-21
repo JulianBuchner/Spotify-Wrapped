@@ -83,7 +83,7 @@ All endpoints are `GET`. Most accept a date window — either `?range=today|this
 | `/api/stats/duration-distribution?bucketSize=15` | song-length histogram |
 | `/api/top/:entity` (`songs\|artists\|albums\|playlists`) | ranked lists, `?sort=streams\|playtime`, paginated; `?total=0` skips the costly distinct-group count *(playlist ✓ for non-playlist entities)* |
 | `/api/playlists` | distinct playlists seen *within the date window*, for filter dropdowns |
-| `/api/recently-played?limit=` | latest plays incl. playlist name |
+| `/api/recently-played?limit=&cursor=&q=` + date/playlist filters | plays newest first, one page at a time (`nextCursor` continues below the last row; `total` with the first page) |
 | `/api/forgotten` | high historic plays, silent for 30+ days |
 | `/api/history?q=&limit=&offset=` | paginated raw play log, searchable |
 | `/api/history/points` | columnar per-play feed for the listening cloud and the record (parallel arrays `t/track/artist/playlist/d`, `d` = ms listened) *(playlist ✓)* |

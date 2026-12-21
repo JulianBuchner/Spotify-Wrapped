@@ -10,6 +10,8 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 let timer = 0;
 
+const metaLine = (r: RecentPlay) => (r.albumName ? `${r.artistName} · ${r.albumName}` : r.artistName);
+
 async function load() {
   loading.value = rows.value.length === 0;
   error.value = null;
@@ -39,13 +41,14 @@ onBeforeUnmount(() => window.clearInterval(timer));
     :empty="!rows.length"
     skeleton="rows"
   >
+    <template #actions>
+      <RouterLink to="/recent" class="see-all">See all</RouterLink>
+    </template>
     <ul class="recent-list">
-      <li v-for="r in rows" :key="r.playedAt + r.spotifyUri" class="recent-row">
+      <li v-for="r in rows" :key="r.id" class="recent-row">
         <span class="names">
           <span class="track" :title="r.trackName">{{ r.trackName }}</span>
-          <span class="meta" :title="`${r.artistName} · ${r.albumName}`">
-            {{ r.artistName }} · {{ r.albumName }}
-          </span>
+          <span class="meta" :title="metaLine(r)">{{ metaLine(r) }}</span>
         </span>
         <span class="right">
           <span v-if="r.playlistName" class="playlist-chip" :title="`Played from ${r.playlistName}`">
@@ -124,6 +127,15 @@ onBeforeUnmount(() => window.clearInterval(timer));
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.see-all {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+.see-all:hover {
+  text-decoration: underline;
 }
 .empty {
   padding: 16px 0;

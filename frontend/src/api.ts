@@ -16,7 +16,7 @@ import type {
   Granularity,
   HistoryPointsData,
   PlaylistInfo,
-  RecentPlay,
+  RecentPlaysPage,
   RecordHighlights,
   SkipRateYear,
   StatsSummary,
@@ -185,7 +185,23 @@ export function getPlaylists(w: DateWindow) {
 }
 
 export function getRecentlyPlayed(limit = 12) {
-  return apiGet<{ data: RecentPlay[] }>("/api/recently-played", { limit });
+  return apiGet<RecentPlaysPage>("/api/recently-played", { limit });
+}
+
+/**
+ * One page of the play history, newest first. Pass the previous page's
+ * `nextCursor` to continue below it. Uncached: the list must stay live.
+ */
+export function getRecentPlays(
+  w: DateWindow,
+  opts: { playlist?: string; q?: string; cursor?: string | null; limit?: number } = {}
+) {
+  return apiGet<RecentPlaysPage>("/api/recently-played", {
+    ...windowParams(w, opts.playlist),
+    q: opts.q,
+    cursor: opts.cursor ?? undefined,
+    limit: opts.limit ?? 50,
+  });
 }
 
 export function getForgotten(limit = 10) {

@@ -23,6 +23,20 @@ const LATEST_PLAYLIST_NAME = Prisma.sql`(
   ORDER BY p2."playedAt" DESC LIMIT 1
 )`;
 
+/** Paging cursor of /api/recently-played: "<playedAt ISO>~<id>" of the last row sent. */
+function encodeRecentCursor(row: { playedAt: Date; id: string }): string {
+  return `${row.playedAt.toISOString()}~${row.id}`;
+}
+
+function decodeRecentCursor(s: string): { playedAt: Date; id: string } | null {
+  const sep = s.indexOf("~");
+  if (sep <= 0) return null;
+  const playedAt = new Date(s.slice(0, sep));
+  const id = s.slice(sep + 1);
+  if (Number.isNaN(playedAt.getTime()) || !id) return null;
+  return { playedAt, id };
+}
+
 const overviewRoutes: FastifyPluginAsync = async (app) => {
   // Top songs / artists / albums / playlists, filtered by date, sortable by streams|playtime.
   app.get("/api/top/:entity", async (request, reply) => {
@@ -176,24 +190,71 @@ const overviewRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
-  // Most recent plays, newest first.
-  app.get("/api/recently-played", async (request) => {
+  // Most recent plays, newest first, one page at a time.
+  //   ?limit=       page size (default 20, max 200)
+  //   ?cursor=      `nextCursor` of the previous page: continues below its last row
+  //   ?range|date|from|to, ?playlist=, ?q=   same filters as the other routes;
+  //                 q matches track, artist or album (case-insensitive substring)
+  // Pages by (playedAt, id) instead of an offset: stays fast deep in the
+  // history (index on playedAt) and doesn't shift when new plays arrive.
+  // The id breaks ties, a few plays share their playedAt. `total` (all rows
+  // matching the filters) only comes with the first page.
+  app.get("/api/recently-played", async (request, reply) => {
     const query = request.query as Record<string, unknown>;
     const limit = parseLimit(query, 20, 200);
-    const data = await prisma.play.findMany({
-      orderBy: { playedAt: "desc" },
-      take: limit,
-      select: {
-        playedAt: true,
-        spotifyUri: true,
-        trackName: true,
-        artistName: true,
-        albumName: true,
-        contextType: true,
-        playlistName: true,
-      },
-    });
-    return { data };
+    const { filter, error } = buildPlayedAtFilter(query);
+    if (error) return reply.status(400).send({ error });
+
+    const conditions: Prisma.PlayWhereInput[] = [filter];
+    const playlist = typeof query.playlist === "string" ? query.playlist.trim() : "";
+    if (playlist) conditions.push({ contextType: "playlist", contextUri: playlist });
+    const q = typeof query.q === "string" ? query.q.trim().slice(0, 200) : "";
+    if (q) {
+      conditions.push({
+        OR: [
+          { trackName: { contains: q } },
+          { artistName: { contains: q } },
+          { albumName: { contains: q } },
+        ],
+      });
+    }
+    const where: Prisma.PlayWhereInput = { AND: conditions };
+
+    let after: Prisma.PlayWhereInput | null = null;
+    if (typeof query.cursor === "string" && query.cursor) {
+      const cursor = decodeRecentCursor(query.cursor);
+      if (!cursor) return reply.status(400).send({ error: "Invalid cursor" });
+      // (playedAt, id) < cursor. The plain `playedAt <=` bound lets SQLite seek
+      // into the playedAt index; with the OR alone it walks down from the newest row.
+      after = {
+        playedAt: { lte: cursor.playedAt },
+        OR: [{ playedAt: { lt: cursor.playedAt } }, { id: { lt: cursor.id } }],
+      };
+    }
+
+    // One extra row tells whether another page follows.
+    const [rows, total] = await Promise.all([
+      prisma.play.findMany({
+        where: after ? { AND: [where, after] } : where,
+        orderBy: [{ playedAt: "desc" }, { id: "desc" }],
+        take: limit + 1,
+        select: {
+          id: true,
+          playedAt: true,
+          spotifyUri: true,
+          trackName: true,
+          artistName: true,
+          albumName: true,
+          contextType: true,
+          playlistName: true,
+        },
+      }),
+      after ? Promise.resolve(undefined) : prisma.play.count({ where }),
+    ]);
+    const data = rows.slice(0, limit);
+    const last = data[data.length - 1];
+    const nextCursor = rows.length > limit && last ? encodeRecentCursor(last) : null;
+    return total === undefined ? { data, nextCursor } : { data, nextCursor, total };
   });
 
   // "Forgotten": high historic plays, but nothing inside the current window.

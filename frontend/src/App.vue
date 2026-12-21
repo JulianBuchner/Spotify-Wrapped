@@ -57,6 +57,7 @@ watch(
 
     <nav ref="tabsEl" class="tabs hscroll" aria-label="Main navigation">
       <RouterLink to="/" class="tab" exact-active-class="tab-active">Dashboard</RouterLink>
+      <RouterLink to="/recent" class="tab" active-class="tab-active">Recently Played</RouterLink>
       <RouterLink to="/cloud" class="tab" active-class="tab-active">Listening Cloud</RouterLink>
       <RouterLink to="/record" class="tab" active-class="tab-active">Record</RouterLink>
       <RouterLink to="/eras" class="tab" active-class="tab-active">Eras</RouterLink>
