@@ -1,11 +1,15 @@
 import { prisma } from "./db";
 import { pendingTrackIds } from "./catalog";
 import { bumpDataVersion } from "./lib/dataVersion";
+import { missedPlays, type LastRecordedPlay } from "./lib/missedPlays";
 import { reachedBeforeRestartMs, startedOver } from "./lib/playRestart";
 import {
   ensureAccessToken,
   fetchCurrentlyPlaying,
   fetchPlaylistName,
+  fetchRecentlyPlayed,
+  LoginExpiredError,
+  type PlayedTrack,
   type PlayingContext,
 } from "./spotify";
 
@@ -30,6 +34,13 @@ const lastSeenByAccount = new Map<
 // A play whose last seen progress got this close to the end of the track counts as played to the
 // end: the last poll before the next track lands up to one poll interval short.
 const FULL_PLAY_SLACK_MS = 20_000;
+
+// Gap recovery: when polling works again after a longer break (or for the first time since boot),
+// the plays missed meanwhile are taken from Spotify's "recently played" list.
+const GAP_AFTER_MS = 5 * 60_000;
+const MAX_RECOVERY_TRIES = 10;
+const lastPollOkByAccount = new Map<string, number>();
+const openGaps = new Map<string, { last: LastRecordedPlay; endMs: number; tries: number }>();
 
 // Playlist-name cache so we don't call /playlists/{id} on every insert.
 // Successful lookups live long (renames are rare); failed ones retry sooner.
@@ -97,8 +108,96 @@ export async function pollAllUsersOnce() {
     try {
       await pollOneAccount(account.id);
     } catch (err) {
+      if (err instanceof LoginExpiredError) continue; // already logged, and shown in the dashboard
       console.error(`[poller] Error polling account ${account.id}`, err);
     }
+  }
+}
+
+/** The Play columns that come from the track and its playback context. */
+async function trackColumns(accessToken: string, track: PlayedTrack, context: PlayingContext | null) {
+  return {
+    spotifyUri: track.uri,
+    spotifyId: track.id ?? null,
+    trackName: track.name,
+    artistName: track.artists.map((a) => a.name).join(", "),
+    albumName: track.album?.name ?? null,
+    trackDurationMs: track.duration_ms,
+    contextType: context?.type ?? null,
+    contextUri: context?.uri ?? null,
+    playlistName: context?.type === "playlist" ? await resolvePlaylistName(accessToken, context.uri) : null,
+  };
+}
+
+/**
+ * Genre catalog: a track we have no metadata for yet is picked up by the server's 10-minute
+ * enrichment timer (see catalog.ts). Never blocks the insert.
+ */
+async function queueForCatalog(trackId: string | null | undefined) {
+  if (!trackId) return;
+  try {
+    const known = await prisma.track.findUnique({ where: { spotifyId: trackId }, select: { spotifyId: true } });
+    if (!known) pendingTrackIds.add(trackId);
+  } catch (err) {
+    console.error(`[poller] Failed to check catalog for track ${trackId}`, err);
+  }
+}
+
+/** Called after every successful poll, before its play is stored: opens a gap if there was one. */
+async function noticeGap(accountId: string, userId: string, now: number) {
+  const lastOk = lastPollOkByAccount.get(accountId);
+  if (lastOk === undefined || now - lastOk > GAP_AFTER_MS) {
+    const last = await prisma.play.findFirst({ where: { userId }, orderBy: { playedAt: "desc" } });
+    // An empty DB has no gap; its history comes from the export.
+    if (last) {
+      openGaps.set(accountId, {
+        last: {
+          uri: last.spotifyUri,
+          startMs: last.playedAt.getTime(),
+          listenedMs: last.durationMs,
+          trackDurationMs: last.trackDurationMs,
+        },
+        endMs: now,
+        tries: 0,
+      });
+    }
+  }
+  lastPollOkByAccount.set(accountId, now);
+}
+
+/** Stores the plays of an open gap as source "recent". A failure is retried on the next polls. */
+async function recoverGap(accountId: string, userId: string, accessToken: string) {
+  const gap = openGaps.get(accountId);
+  if (!gap) return;
+  openGaps.delete(accountId); // a second poll running meanwhile must not store them too
+  try {
+    const recent = await fetchRecentlyPlayed(accessToken);
+    const plays = missedPlays(
+      recent.map((r) => ({ ...r, uri: r.track.uri, trackDurationMs: r.track.duration_ms })),
+      gap.last,
+      gap.endMs
+    );
+    if (plays.length === 0) return;
+
+    for (const p of plays) {
+      const key = { userId, playedAt: new Date(p.startMs), spotifyUri: p.uri };
+      const row = { ...key, ...(await trackColumns(accessToken, p.track, p.context)), durationMs: p.listenedMs, source: "recent" };
+      // upsert: a retry after a failure halfway must not trip over the rows already stored
+      await prisma.play.upsert({ where: { userId_playedAt_spotifyUri: key }, create: row, update: {} });
+      await queueForCatalog(p.track.id);
+    }
+    bumpDataVersion();
+
+    const recordedUntil = gap.last.startMs + gap.last.listenedMs;
+    const reachesBack = recent.some((r) => r.endMs <= recordedUntil + 60_000);
+    console.log(
+      `[poller] userId=${userId} recovered ${plays.length} missed plays since ${new Date(plays[0]!.startMs).toISOString()}` +
+        (reachesBack ? "" : `; anything between ${new Date(recordedUntil).toISOString()} and then is only in Spotify's data export`)
+    );
+  } catch (err) {
+    const tries = gap.tries + 1;
+    if (tries < MAX_RECOVERY_TRIES) openGaps.set(accountId, { ...gap, tries });
+    console.error(`[poller] Failed to recover missed plays (try ${tries} of ${MAX_RECOVERY_TRIES})`, err);
   }
 }
 
@@ -110,6 +209,8 @@ async function pollOneAccount(accountId: string) {
 
   const playing = await fetchCurrentlyPlaying(accessToken);
   const now = Date.now();
+  await noticeGap(accountId, account.userId, now);
+  await recoverGap(accountId, account.userId, accessToken);
   const prev = lastSeenByAccount.get(accountId);
 
   if (!playing || !playing.isPlaying || playing.type !== "track" || !playing.item?.uri) {
@@ -218,27 +319,16 @@ async function pollOneAccount(accountId: string) {
     return;
   }
 
-  const artistName = track.artists.map((a) => a.name).join(", ");
   const playedAt = new Date(Number(startMs));
-
-  const context: PlayingContext | null = playing.context;
-  const playlistName =
-    context?.type === "playlist" ? await resolvePlaylistName(accessToken, context.uri) : null;
+  const context = playing.context;
+  const columns = await trackColumns(accessToken, track, context);
 
   const created = await prisma.play.create({
     data: {
+      ...columns,
       userId: account.userId,
-      spotifyUri: track.uri,
-      spotifyId: track.id ?? null,
-      trackName: track.name,
-      artistName,
-      albumName: track.album?.name ?? null,
       playedAt,
       durationMs: listenedMs(progressMs ?? 0, trackDurationMs, false),
-      trackDurationMs,
-      contextType: context?.type ?? null,
-      contextUri: context?.uri ?? null,
-      playlistName,
       source: "api",
     },
     select: { id: true },
@@ -252,16 +342,7 @@ async function pollOneAccount(accountId: string) {
     lastSeenByAccount.set(accountId, { ...seen, playId: created.id });
   }
 
-  // Genre catalog: a track we have no metadata for yet is picked up by the server's
-  // 10-minute enrichment timer (see catalog.ts). Never blocks the insert.
-  if (track.id) {
-    try {
-      const known = await prisma.track.findUnique({ where: { spotifyId: track.id }, select: { spotifyId: true } });
-      if (!known) pendingTrackIds.add(track.id);
-    } catch (err) {
-      console.error(`[poller] Failed to check catalog for track ${track.id}`, err);
-    }
-  }
+  await queueForCatalog(track.id);
 
   // Optional: reuse lastAfterMs as "last inserted start time" (not required, but harmless)
   await prisma.spotifyAccount.update({
@@ -270,8 +351,8 @@ async function pollOneAccount(accountId: string) {
   });
 
   // Log only when something is inserted
-  const fromInfo = context ? ` [${context.type}${playlistName ? `: ${playlistName}` : ""}]` : "";
+  const fromInfo = context ? ` [${context.type}${columns.playlistName ? `: ${columns.playlistName}` : ""}]` : "";
   console.log(
-    `[poller] userId=${account.userId} @ ${playedAt.toISOString()} inserted: "${track.name}" - ${artistName}${fromInfo}`
+    `[poller] userId=${account.userId} @ ${playedAt.toISOString()} inserted: "${track.name}" - ${columns.artistName}${fromInfo}`
   );
 }

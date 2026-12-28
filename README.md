@@ -46,7 +46,7 @@ cp .env.example .env        # or create .env by hand — see backend/README.md
 npm install
 npx prisma migrate deploy
 npx prisma generate
-npm run connect             # one-time OAuth: open URL, approve, paste code
+npm run connect             # OAuth: open URL, approve, paste code (again every 6 months)
 npm run dev                 # API on http://localhost:3000, poller starts
 
 # 2. Frontend — point it at the API and run

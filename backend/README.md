@@ -14,11 +14,11 @@ cp .env.example .env        # fill in your Spotify app credentials
 npm install
 npx prisma migrate deploy   # creates dev.db + tables on first run
 npx prisma generate
-npm run connect             # one-time OAuth per Spotify account
+npm run connect             # OAuth login per Spotify account, again every 6 months
 npm run dev                 # ts-node-dev with auto-reload, port 3000
 ```
 
-`npm run connect` prints an authorize URL; open it, approve, and paste the `code=` back into the prompt. Tokens are stored in the DB and refreshed automatically. Requested scopes include `playlist-read-private` / `playlist-read-collaborative` so playlist names can be resolved — if you connected before those scopes existed, re-run `connect` once.
+`npm run connect` prints an authorize URL; open it, approve, and paste the `code=` back into the prompt. Tokens are stored in the DB and the access token is refreshed automatically, but Spotify ends every login [6 months after it](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration): run `connect` again then, against the same DB. The running server uses the new login from its next poll on. Requested scopes include `playlist-read-private` / `playlist-read-collaborative` so playlist names can be resolved — if you connected before those scopes existed, re-run `connect` once.
 
 ### Scripts
 
@@ -27,7 +27,7 @@ npm run dev                 # ts-node-dev with auto-reload, port 3000
 | `npm run dev` | run with auto-reload (ts-node-dev) |
 | `npm run build` | compile TypeScript → `dist/` |
 | `npm start` | run compiled `dist/server.js` (production/pm2) |
-| `npm run connect` | one-time Spotify OAuth, stores tokens in DB |
+| `npm run connect` | Spotify OAuth login, stores tokens in DB; needed again every 6 months (on the server: `node dist/connect.js`) |
 | `npm run backfill:playlist-names` | one-off: resolve + fill missing `playlistName`s (idempotent) |
 | `npm run backfill:api-durations` | one-off after the 2026-10-24 duration fix: moves the track length of old api rows to `trackDurationMs` and caps `durationMs` by the gap to the next play (idempotent) |
 | `npm run enrich:catalog` | fills the `Track`/`Artist` catalog from Spotify for every play and assigns genre groups, then prints the coverage report (idempotent + resumable: only missing rows are fetched). Flags: `-- --reassign` re-runs the rules in `src/data/genreGroups.ts` for **all** artists (after editing the rule table), `-- --refresh` also refetches artists older than 90 days. Takes a lock file (`dev.db.enrich.lock`) so it never runs beside the server's own enrichment |
@@ -40,6 +40,9 @@ npm run dev                 # ts-node-dev with auto-reload, port 3000
 - Estimates the track's start time from the local clock as `now - progress_ms` (not from the API's `timestamp`: that is the last playback state change, not the fetch time, and may not move on a repeat-one loop). Dedupes via an in-memory last-seen map **and** a DB check (same URI within ±60s, at most ±half the track), so process restarts don't double-insert.
 - **Restarts and repeat-one loops** (`src/lib/playRestart.ts`) count as a new play: same URI, progress jumped back, the previous run got past 30 s (half the track for short ones), and the new position is at most the time since the last poll (≥ 10 s) + 5 s, i.e. only reachable by starting from 0 since then. A seek back to the middle of the track stays the same play. A restart seen this way skips the DB check. The finished play is closed at the position it must have reached (last progress + time since the poll − new progress, unless that poll found it paused), so a loop counts as played to the end.
 - `api` rows written before this fix (Nov 2026) took the start from `timestamp - progress_ms`, so their `playedAt` is typically a few seconds (up to ~15 s) early.
+- **Expired login**: once Spotify answers `invalid_grant`, the token is not sent again and the poller stays quiet until `connect` stores a new one. `/api/spotify/status` reports it and the dashboard shows a notice.
+- **Gaps** (`src/lib/missedPlays.ts`): after the first successful poll since boot, or since a break of more than 5 min, the plays that ended after the last recorded one are taken from `GET /me/player/recently-played` and stored with `source = 'recent'`. Spotify keeps only the last 50 plays there and gives their **end** time (`played_at`) without the time listened, so `playedAt` and `durationMs` are estimates: the full track, or the time since the previous play ended if that is shorter. Anything older is only in the data export.
+- **Errors**: every Spotify call goes through `src/lib/spotifyHttp.ts`, which turns an `AxiosError` into a `SpotifyApiError` without the request. Never call Spotify with plain axios: logging its errors writes the client secret and the tokens to the journal.
 - Records the playback **context**: `contextType` + `contextUri` straight from the API, and `playlistName` resolved via `GET /playlists/{id}?fields=name` behind an in-memory cache (24h TTL, 1h for failures). When the Web API answers 403/404 — notably Spotify-owned algorithmic/editorial playlists, which 404 since Spotify's Nov 2024 API change — resolution falls back to the public no-auth **oEmbed** endpoint (`https://open.spotify.com/oembed`). Name resolution failing entirely never blocks the insert — the name just stays `null`, and `npm run backfill:playlist-names` can fill it in later.
 
 Plays recorded before the context feature existed have `null` context columns; Spotify offers no way to backfill *those* (the backfill script only names playlists whose URI was recorded).
@@ -53,9 +56,9 @@ Plays recorded before the context feature existed have `null` context columns; S
 | `spotifyUri`, `spotifyId` | track identity |
 | `trackName`, `artistName`, `albumName` | denormalized display fields |
 | `playedAt`, `durationMs` | when the play started + ms actually listened (import: `ms_played`; api: grows with every poll while the track plays) |
-| `trackDurationMs` | full track length, api rows only |
+| `trackDurationMs` | full track length, `api` and `recent` rows only |
 | `contextType`, `contextUri`, `playlistName` | what it was played *from* |
-| `source` | `api` (poller) or `import` (Spotify Extended Streaming History export) |
+| `source` | `api` (poller), `recent` (filled in after a gap, times estimated) or `import` (Spotify Extended Streaming History export) |
 
 Catalog tables filled by `npm run enrich:catalog` (and kept current by the server, see [Genres](#genres)). `Play` rows never change; joins go `Play.spotifyId → Track.spotifyId → Artist(Track.primaryArtistId)`:
 
@@ -74,6 +77,7 @@ All endpoints are `GET`. Most accept a date window — either `?range=today|this
 | Endpoint | Returns |
 |---|---|
 | `/health`, `/api/plays/count` | liveness, total rows |
+| `/api/spotify/status` | `{ loginExpired, since }`; `since` = when recording stopped, `null` while the login works |
 | `/api/stats/summary` | totals: streams, playtime, distinct tracks/artists/albums, avg/day *(playlist ✓)* |
 | `/api/stats/streams-over-time?granularity=day\|week\|month\|year&metric=streams\|playtime` | time series *(playlist ✓)* |
 | `/api/stats/listening-clock` | plays per hour 0–23 *(playlist ✓)* |

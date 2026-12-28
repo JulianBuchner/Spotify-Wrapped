@@ -9,6 +9,7 @@ import dotenv from "dotenv";
 import { Prisma } from "@prisma/client";
 import { pollAllUsersOnce } from "./poller";
 import { runEnrichment } from "./catalog";
+import { getLoginStatus } from "./spotify";
 import { prisma, applySqlitePragmas } from "./db";
 import { buildPlayedAtFilter } from "./lib/dateFilter";
 import {
@@ -196,6 +197,9 @@ async function main() {
     const count = await prisma.play.count();
     return { count };
   });
+
+  // Drives the "login expired" notice; no Spotify call, no secrets.
+  app.get("/api/spotify/status", getLoginStatus);
 
   app.get("/api/stats/artist", async (request, reply) => {
     const query = request.query as Record<string, unknown>;

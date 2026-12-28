@@ -2,13 +2,23 @@
 import { nextTick, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useTheme } from "./theme";
-import { getPlayCount } from "./api";
-import { formatNumber } from "./lib/format";
+import { getPlayCount, getSpotifyStatus } from "./api";
+import { formatDateTime, formatNumber } from "./lib/format";
 
 const { theme, toggleTheme } = useTheme();
 const route = useRoute();
 
 const playCount = ref<number | null>(null);
+
+// Set while the Spotify login is expired: the time recording stopped.
+const notRecordingSince = ref<string | null>(null);
+async function checkSpotifyLogin() {
+  try {
+    notRecordingSince.value = (await getSpotifyStatus()).since;
+  } catch {
+    // backend not reachable: the views show their own errors
+  }
+}
 
 // On narrow screens the tabs are a horizontally scrollable strip: keep the
 // active tab in view (centered when possible) without scrolling the page.
@@ -24,6 +34,7 @@ function revealActiveTab() {
 onMounted(async () => {
   await nextTick();
   revealActiveTab();
+  void checkSpotifyLogin();
   try {
     const res = await getPlayCount();
     playCount.value = res.count;
@@ -34,6 +45,7 @@ onMounted(async () => {
 watch(
   () => route.path,
   async () => {
+    void checkSpotifyLogin(); // a tab left open notices the new login on the next page change
     await nextTick();
     revealActiveTab();
   }
@@ -96,6 +108,12 @@ watch(
       </button>
     </div>
   </header>
+
+  <p v-if="notRecordingSince" class="login-notice" role="alert">
+    <strong>Spotify login expired.</strong>
+    No plays have been recorded since {{ formatDateTime(notRecordingSince) }}. Reconnect the account on the
+    server with <code>node dist/connect.js</code>.
+  </p>
 
   <main class="app-main">
     <RouterView />
@@ -201,6 +219,14 @@ watch(
   height: 18px;
 }
 
+.login-notice {
+  margin: 0;
+  padding: 10px 28px;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-surface));
+  border-bottom: 1px solid var(--danger);
+}
+
 .app-main {
   flex: 1;
   width: 100%;
@@ -216,6 +242,9 @@ watch(
   }
   .tab {
     padding: 0 12px;
+  }
+  .login-notice {
+    padding: 10px 20px;
   }
   .app-main {
     padding: 20px 20px 36px;
@@ -248,6 +277,9 @@ watch(
     flex-shrink: 0;
     padding: 0 12px;
     min-height: 40px;
+  }
+  .login-notice {
+    padding: 10px 16px;
   }
   .app-main {
     padding: 16px 16px 32px;

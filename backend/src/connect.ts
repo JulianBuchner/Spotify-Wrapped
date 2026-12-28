@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import readline from "readline";
-import axios from "axios";
 import { prisma } from "./db";
+import { spotifyHttp } from "./lib/spotifyHttp";
 import { fetchMe } from "./spotify";
 
 dotenv.config();
@@ -40,7 +40,7 @@ async function main() {
     try {
       const authHeader = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
 
-      const tokenRes = await axios.post(
+      const tokenRes = await spotifyHttp.post(
         "https://accounts.spotify.com/api/token",
         new URLSearchParams({
           grant_type: "authorization_code",
@@ -85,7 +85,7 @@ async function main() {
       });
 
       console.log("Saved Spotify tokens for userId=", user.id);
-      console.log("Now run: npm run dev  (or deploy to Pi and run pm2)");
+      console.log("A running server uses the new login from its next poll on, no restart needed.");
     } finally {
       await prisma.$disconnect();
     }

@@ -6,6 +6,7 @@ import {
   ensureAccessToken,
   fetchArtists,
   fetchTracks,
+  LoginExpiredError,
   spotifyStats,
   type SpotifyTrackMeta,
 } from "./spotify";
@@ -493,6 +494,7 @@ export async function runEnrichment(mode: "full" | "pending", log = (m: string) 
   } catch (err) {
     // Retry the same ids next time; a full run picks everything up by itself.
     if (ids) for (const id of ids) pendingTrackIds.add(id);
+    if (err instanceof LoginExpiredError) return; // already logged by ensureAccessToken
     console.error(`[catalog] ${mode} enrichment failed`, err);
   } finally {
     running = false;

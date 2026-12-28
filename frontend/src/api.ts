@@ -101,6 +101,11 @@ export function getPlayCount() {
   return apiGet<{ count: number }>("/api/plays/count");
 }
 
+/** `since` = when recording stopped, null while the Spotify login works. */
+export function getSpotifyStatus() {
+  return apiGet<{ loginExpired: boolean; since: string | null }>("/api/spotify/status");
+}
+
 const STATS_TTL = 60_000;
 const POINTS_TTL = 300_000;
 

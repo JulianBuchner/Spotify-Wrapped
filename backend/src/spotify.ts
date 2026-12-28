@@ -1,6 +1,6 @@
-import axios from "axios";
 import dotenv from "dotenv";
 import { prisma } from "./db";
+import { SpotifyApiError, spotifyHttp } from "./lib/spotifyHttp";
 import type { SpotifyAccount } from "@prisma/client";
 
 dotenv.config();
@@ -12,28 +12,60 @@ if (!clientId || !clientSecret) {
   throw new Error("Missing SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_SECRET in .env");
 }
 
+/** Spotify no longer accepts the account's refresh token; only `npm run connect` helps. */
+export class LoginExpiredError extends Error {
+  constructor() {
+    super("Spotify login expired, run: npm run connect");
+    this.name = "LoginExpiredError";
+  }
+}
+
+// Account id -> refresh token Spotify rejected. Refresh tokens end 6 months after the login and
+// retrying never helps, so a rejected token is not sent again. `connect` stores a new token,
+// which no longer matches the entry: the next poll then works without a restart.
+const rejectedTokens = new Map<string, string>();
+
+const loginExpired = (account: SpotifyAccount) => rejectedTokens.get(account.id) === account.refreshToken;
+
+/** For the dashboard's notice. `since` = when the last access token ran out, i.e. recording stopped. */
+export async function getLoginStatus(): Promise<{ loginExpired: boolean; since: Date | null }> {
+  const expired = (await prisma.spotifyAccount.findMany()).filter(loginExpired);
+  if (expired.length === 0) return { loginExpired: false, since: null };
+  return { loginExpired: true, since: new Date(Math.min(...expired.map((a) => a.tokenExpiresAt.getTime()))) };
+}
+
+/** Throws LoginExpiredError once Spotify has rejected the refresh token (logged the first time only). */
 export async function ensureAccessToken(account: SpotifyAccount): Promise<string> {
   const now = Date.now();
   const expiresAt = account.tokenExpiresAt.getTime();
 
   // keep a 60s buffer
   if (expiresAt - now > 60_000) return account.accessToken;
+  if (loginExpired(account)) throw new LoginExpiredError();
 
   const authHeader = Buffer.from(`${clientId}:${clientSecret}`).toString("base64");
 
-  const res = await axios.post(
-    "https://accounts.spotify.com/api/token",
-    new URLSearchParams({
-      grant_type: "refresh_token",
-      refresh_token: account.refreshToken,
-    }),
-    {
-      headers: {
-        Authorization: `Basic ${authHeader}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-    }
-  );
+  const res = await spotifyHttp
+    .post(
+      "https://accounts.spotify.com/api/token",
+      new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: account.refreshToken,
+      }),
+      {
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+      }
+    )
+    .catch((err) => {
+      if (!(err instanceof SpotifyApiError) || err.reason !== "invalid_grant") throw err;
+      rejectedTokens.set(account.id, account.refreshToken);
+      const expired = new LoginExpiredError();
+      console.error(`[spotify] ${expired.message}. Nothing is recorded until then. (${err.message})`);
+      throw expired;
+    });
 
   const { access_token, expires_in, refresh_token } = res.data as {
     access_token: string;
@@ -61,26 +93,33 @@ export type PlayingContext = {
   uri: string; // e.g. "spotify:playlist:3cEYpjA9oz9GiPac4AsH4n"
 };
 
+export type PlayedTrack = {
+  id?: string | null;
+  uri: string;
+  name: string;
+  artists: { name: string }[];
+  album?: { name: string };
+  duration_ms: number;
+};
+
 export type CurrentlyPlaying = {
   timestampMs: number;
   isPlaying: boolean;
   progressMs: number | null;
   type: string; // "track" | "episode" | "ad" | ...
   context: PlayingContext | null;
-  item:
-    | {
-        id?: string | null;
-        uri: string;
-        name: string;
-        artists: { name: string }[];
-        album?: { name: string };
-        duration_ms: number;
-      }
-    | null;
+  item: PlayedTrack | null;
+};
+
+export type RecentlyPlayedItem = {
+  track: PlayedTrack;
+  /** Spotify's `played_at`: when the play ended, not when it started. */
+  endMs: number;
+  context: PlayingContext | null;
 };
 
 export async function fetchCurrentlyPlaying(accessToken: string): Promise<CurrentlyPlaying | null> {
-  const res = await axios.get("https://api.spotify.com/v1/me/player/currently-playing", {
+  const res = await spotifyHttp.get("https://api.spotify.com/v1/me/player/currently-playing", {
     headers: { Authorization: `Bearer ${accessToken}` },
     // Prevent axios from throwing on 204; treat it as "nothing playing"
     validateStatus: (s) => (s >= 200 && s < 300) || s === 204,
@@ -90,24 +129,32 @@ export async function fetchCurrentlyPlaying(accessToken: string): Promise<Curren
 
   const data = res.data as any;
 
-  const rawContext = data?.context;
-  const context: PlayingContext | null =
-    rawContext && typeof rawContext.uri === "string" && typeof rawContext.type === "string"
-      ? {
-          type: rawContext.type,
-          href: typeof rawContext.href === "string" ? rawContext.href : null,
-          uri: rawContext.uri,
-        }
-      : null;
-
   return {
     timestampMs: typeof data?.timestamp === "number" ? data.timestamp : Date.now(),
     isPlaying: Boolean(data?.is_playing),
     progressMs: typeof data?.progress_ms === "number" ? data.progress_ms : null,
     type: typeof data?.currently_playing_type === "string" ? data.currently_playing_type : "unknown",
-    context,
+    context: parseContext(data?.context),
     item: data?.item ?? null,
   };
+}
+
+/** Playback context as Spotify sends it, or null when there is none. */
+function parseContext(raw: any): PlayingContext | null {
+  if (typeof raw?.uri !== "string" || typeof raw?.type !== "string") return null;
+  return { type: raw.type, href: typeof raw.href === "string" ? raw.href : null, uri: raw.uri };
+}
+
+/** The last 50 plays (Spotify's maximum), in no guaranteed order. */
+export async function fetchRecentlyPlayed(accessToken: string): Promise<RecentlyPlayedItem[]> {
+  const res = await spotifyHttp.get("https://api.spotify.com/v1/me/player/recently-played", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    params: { limit: 50 },
+    timeout: 15_000,
+  });
+  return ((res.data?.items ?? []) as any[])
+    .filter((i) => i?.track?.uri && !Number.isNaN(Date.parse(i.played_at)))
+    .map((i) => ({ track: i.track, endMs: Date.parse(i.played_at), context: parseContext(i.context) }));
 }
 
 /**
@@ -117,7 +164,7 @@ export async function fetchCurrentlyPlaying(accessToken: string): Promise<Curren
  * change. Returns null on 404 (playlist gone/unresolvable).
  */
 export async function fetchPlaylistNameOembed(playlistId: string): Promise<string | null> {
-  const res = await axios.get("https://open.spotify.com/oembed", {
+  const res = await spotifyHttp.get("https://open.spotify.com/oembed", {
     params: { url: `https://open.spotify.com/playlist/${playlistId}` },
     timeout: 5000,
     validateStatus: (s) => (s >= 200 && s < 300) || s === 404,
@@ -138,7 +185,7 @@ export async function fetchPlaylistName(
   accessToken: string,
   playlistId: string
 ): Promise<string | null> {
-  const res = await axios.get(
+  const res = await spotifyHttp.get(
     `https://api.spotify.com/v1/playlists/${encodeURIComponent(playlistId)}`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -155,7 +202,7 @@ export async function fetchPlaylistName(
 }
 
 export async function fetchMe(accessToken: string) {
-  const res = await axios.get("https://api.spotify.com/v1/me", {
+  const res = await spotifyHttp.get("https://api.spotify.com/v1/me", {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   return res.data as { id: string; display_name?: string };
@@ -195,7 +242,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** GET with bearer auth; on 429 waits Retry-After seconds (default 5) and retries up to MAX_TRIES. */
 async function getWithRetry(url: string, accessToken: string, params: Record<string, string>): Promise<any> {
   for (let attempt = 1; ; attempt++) {
-    const res = await axios.get(url, {
+    const res = await spotifyHttp.get(url, {
       headers: { Authorization: `Bearer ${accessToken}` },
       params,
       timeout: 15_000,
