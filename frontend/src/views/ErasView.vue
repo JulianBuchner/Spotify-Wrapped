@@ -1,725 +1,302 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import {
-  getEarworms,
-  getExploreObsess,
-  getGenreEras,
-  getGenreGroups,
-  getGenreOverTime,
-  getGenreSummary,
-  getRecordHighlights,
-  getSkipRateByYear,
-  getSummary,
-  getTopArtists,
-  getTopSongs,
-  getWeekHourGrid,
-  isFetching,
-  type Metric,
-} from "../api";
-import BarList, { type BarItem } from "../components/BarList.vue";
-import ChartCard from "../components/ChartCard.vue";
-import DateRangeFilter from "../components/DateRangeFilter.vue";
-import EarwormList from "../components/EarwormList.vue";
-import GenreStreamgraph, { type StreamRow } from "../components/GenreStreamgraph.vue";
-import HeatmapGrid from "../components/HeatmapGrid.vue";
-import MultiLineChart, { type LineSeries } from "../components/MultiLineChart.vue";
-import PlaylistFilter from "../components/PlaylistFilter.vue";
-import StatCard from "../components/StatCard.vue";
-import { formatBucket, formatDate, formatNumber, localDate } from "../lib/format";
-import { granularityFor } from "../lib/granularity";
-import { latestGuard } from "../lib/latest";
-import { artistColor, groupColor } from "../lib/palette";
-import { useTheme } from "../theme";
+/** How the taste changed: genres over time, and what came and stayed. */
+import { computed, ref } from 'vue'
+import { query, useData } from '@/api/plays'
+import AreaChart from '@/components/charts/AreaChart.vue'
+import BarChart from '@/components/charts/BarChart.vue'
+import LineChart from '@/components/charts/LineChart.vue'
+import DataBox from '@/components/DataBox.vue'
+import MeasureSelect from '@/components/MeasureSelect.vue'
+import PlayFilterBar from '@/components/PlayFilterBar.vue'
+import RankRow from '@/components/RankRow.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import SegmentedControl from '@/components/ui/SegmentedControl.vue'
+import StatTile from '@/components/ui/StatTile.vue'
+import WeekHourBox from '@/components/WeekHourBox.vue'
+import { usePlayFilter } from '@/composables/usePlayFilter'
+import { t, tn } from '@/i18n'
+import { formatDate, formatMonth, formatNumber, formatPercent } from '@/i18n/format'
+import { bucketName, bucketTime, type Granularity } from '@/lib/buckets'
+import { dayTime } from '@/lib/days'
+import { genreAreas, genreName } from '@/lib/genres'
+import { hours, streams } from '@/lib/plays'
 import type {
-  DateWindow,
   Earworm,
   ExploreObsessYear,
-  GenreEras,
-  GenreGroupInfo,
+  GenreEra,
   GenreLevel,
   GenreOverTime,
   GenreSummary,
-  RecordHighlights,
+  Highlights,
+  Measure,
   SkipRateYear,
   StatsSummary,
-  TopArtist,
-  TopSong,
-  WeekHourCell,
-} from "../types";
+  TopRow,
+} from '@shared/types'
 
-// Eras are a long-term story: default to all time.
-const window_ = ref<DateWindow>({ range: "all_time", from: "", to: "" });
-const playlist = ref("");
-const { theme } = useTheme();
-const granularity = computed(() => granularityFor(window_.value));
+const filter = usePlayFilter('all', { measure: 'playtime' })
+const { params, granularity } = filter
+const measure = computed<Measure>(() =>
+  filter.values.measure === 'streams' ? 'streams' : 'playtime',
+)
 
-/** Hours | Streams — feeds the streamgraph, the eras and "Explore, then obsess". */
-const metric = ref<Metric>("playtime");
-/** Groups | Broad — the ~18 detailed groups or their 8 coarse parents; feeds the streamgraph + eras. */
-const level = ref<GenreLevel>("group");
+/* ---- Key figures ------------------------------------------------------------------------ */
 
-// phone ≤ 640 px: the streamgraph gets a lower plot (its labels are hidden there anyway)
-const phone = ref(false);
-let mq: MediaQueryList | null = null;
-function onMedia() {
-  phone.value = mq?.matches ?? false;
-}
-onMounted(() => {
-  mq = window.matchMedia("(max-width: 640px)");
-  mq.addEventListener("change", onMedia);
-  onMedia();
-});
-onBeforeUnmount(() => mq?.removeEventListener("change", onMedia));
-const streamHeight = computed(() => (phone.value ? 280 : 360));
+const topSong = useData<TopRow[]>(() =>
+  query('/top/songs', { ...params.value, limit: 1, total: 0, sort: 'streams' }),
+)
+const earworms = useData<Earworm[]>(() => query('/record/earworms', { ...params.value, limit: 6 }))
+const highlights = useData<Highlights>(() => query('/record/highlights', params.value))
+const skipRates = useData<SkipRateYear[]>(() => query('/record/skip-rate-by-year', params.value))
 
-function errorText(e: unknown) {
-  return e instanceof Error ? e.message : "Failed to load.";
-}
+const song = computed(() => topSong.data.value?.[0])
+const worm = computed(() => earworms.data.value?.[0])
+const streak = computed(() => highlights.data.value?.longestStreak)
 
-// --- genre summary (coverage note) ---
-const genreSummary = ref<GenreSummary | null>(null);
-const summaryGuard = latestGuard();
-async function loadGenreSummary() {
-  const isLatest = summaryGuard();
-  try {
-    const res = await getGenreSummary(window_.value, playlist.value);
-    if (isLatest()) genreSummary.value = res.data;
-  } catch {
-    if (isLatest()) genreSummary.value = null;
+/** First and last whole year. The current one is not over, and some have hardly any plays. */
+const MIN_PLAYS = 500
+const skipped = computed(() => {
+  const rows = (skipRates.data.value ?? []).filter(({ plays }) => plays >= MIN_PLAYS)
+  const whole = rows.filter(({ year }) => year !== new Date().getFullYear())
+  const years = whole.length ? whole : rows
+  const [first, last] = [years[0], years.at(-1)]
+  if (!first || !last) return { value: '–', hint: t('eras.tooFew') }
+  const rate = (row: SkipRateYear) => formatPercent(row.skipRate, 1)
+  if (first === last) return { value: rate(first), hint: String(first.year) }
+  return {
+    value: `${rate(first)} → ${rate(last)}`,
+    hint: t('eras.skippedYears', { from: first.year, to: last.year }),
   }
-}
+})
 
-// --- group order (stable colour index) ---
-const groups = ref<GenreGroupInfo | null>(null);
-const groupsGuard = latestGuard();
-async function loadGroups() {
-  const isLatest = groupsGuard();
-  try {
-    const res = await getGenreGroups(window_.value, playlist.value);
-    if (isLatest()) groups.value = res.data;
-  } catch {
-    if (isLatest()) groups.value = null;
-  }
-}
+/* ---- Genres ------------------------------------------------------------------------------- */
 
-// --- streamgraph: over-time by group + eras ---
-const overTime = ref<GenreOverTime | null>(null);
-const overTimeLoading = ref(false);
-const overTimeError = ref<string | null>(null);
-const overTimeGuard = latestGuard();
-async function loadOverTime() {
-  const isLatest = overTimeGuard();
-  overTimeLoading.value = true;
-  overTimeError.value = null;
-  try {
-    const res = await getGenreOverTime(
-      window_.value,
-      granularity.value,
-      "group",
-      level.value,
-      30,
-      metric.value,
-      playlist.value
-    );
-    if (!isLatest()) return;
-    overTime.value = res.data;
-  } catch (e) {
-    if (isLatest()) {
-      overTimeError.value = errorText(e);
-      overTime.value = null;
-    }
-  } finally {
-    if (isLatest()) overTimeLoading.value = false;
-  }
-}
+const level = ref<GenreLevel>('group')
+const overTime = useData<GenreOverTime, { step: Granularity; level: GenreLevel }>(
+  () =>
+    query('/genres/over-time', {
+      ...params.value,
+      granularity: granularity.value,
+      by: 'group',
+      level: level.value,
+      top: 30,
+      metric: measure.value,
+    }),
+  () => ({ step: granularity.value, level: level.value }),
+)
+const step = computed(() => overTime.shown.value.step)
+const eras = useData<{ eras: GenreEra[] }, GenreLevel>(
+  () => query('/genres/eras', { ...params.value, metric: measure.value, level: level.value }),
+  () => level.value,
+)
+const coverage = useData<GenreSummary>(() => query('/genres/summary', params.value))
+const share = computed(() => coverage.data.value?.coverage.share)
 
-const eras = ref<GenreEras | null>(null);
-const erasGuard = latestGuard();
-async function loadEras() {
-  const isLatest = erasGuard();
-  try {
-    const res = await getGenreEras(window_.value, metric.value, level.value, playlist.value);
-    if (isLatest()) eras.value = res.data;
-  } catch {
-    if (isLatest()) eras.value = null;
-  }
-}
-
-// --- stat strip ---
-const topSong = ref<TopSong | null>(null);
-const topSongLoading = ref(false);
-const topSongGuard = latestGuard();
-async function loadTopSong() {
-  const isLatest = topSongGuard();
-  topSongLoading.value = true;
-  try {
-    const res = await getTopSongs(window_.value, 1, playlist.value, "streams");
-    if (isLatest()) topSong.value = res.data[0] ?? null;
-  } catch {
-    if (isLatest()) topSong.value = null;
-  } finally {
-    if (isLatest()) topSongLoading.value = false;
-  }
-}
-
-const earworms = ref<Earworm[]>([]);
-const earwormsLoading = ref(false);
-const earwormsError = ref<string | null>(null);
-const earwormsGuard = latestGuard();
-async function loadEarworms() {
-  const isLatest = earwormsGuard();
-  earwormsLoading.value = true;
-  earwormsError.value = null;
-  try {
-    const res = await getEarworms(window_.value, 6, playlist.value);
-    if (isLatest()) earworms.value = res.data;
-  } catch (e) {
-    if (isLatest()) {
-      earwormsError.value = errorText(e);
-      earworms.value = [];
-    }
-  } finally {
-    if (isLatest()) earwormsLoading.value = false;
-  }
-}
-
-const highlights = ref<RecordHighlights | null>(null);
-const highlightsLoading = ref(false);
-const highlightsGuard = latestGuard();
-async function loadHighlights() {
-  const isLatest = highlightsGuard();
-  highlightsLoading.value = true;
-  try {
-    const res = await getRecordHighlights(window_.value, playlist.value);
-    if (isLatest()) highlights.value = res.data;
-  } catch {
-    if (isLatest()) highlights.value = null;
-  } finally {
-    if (isLatest()) highlightsLoading.value = false;
-  }
-}
-
-const skipRates = ref<SkipRateYear[] | null>(null);
-const skipLoading = ref(false);
-const skipGuard = latestGuard();
-async function loadSkipRates() {
-  const isLatest = skipGuard();
-  skipLoading.value = true;
-  try {
-    const res = await getSkipRateByYear(window_.value, playlist.value);
-    if (isLatest()) skipRates.value = res.data;
-  } catch {
-    if (isLatest()) skipRates.value = null;
-  } finally {
-    if (isLatest()) skipLoading.value = false;
-  }
-}
-
-// --- explore, then obsess ---
-const explore = ref<ExploreObsessYear[]>([]);
-const exploreLoading = ref(false);
-const exploreError = ref<string | null>(null);
-const exploreGuard = latestGuard();
-async function loadExplore() {
-  const isLatest = exploreGuard();
-  exploreLoading.value = true;
-  exploreError.value = null;
-  try {
-    const res = await getExploreObsess(window_.value, metric.value, playlist.value);
-    if (isLatest()) explore.value = res.data;
-  } catch (e) {
-    if (isLatest()) {
-      exploreError.value = errorText(e);
-      explore.value = [];
-    }
-  } finally {
-    if (isLatest()) exploreLoading.value = false;
-  }
-}
-
-// --- two artists, then everyone else ---
-const topArtists = ref<TopArtist[]>([]);
-const artistsLoading = ref(false);
-const artistsError = ref<string | null>(null);
-const artistsGuard = latestGuard();
-async function loadTopArtists() {
-  const isLatest = artistsGuard();
-  artistsLoading.value = true;
-  artistsError.value = null;
-  try {
-    const res = await getTopArtists(window_.value, 8, playlist.value, "playtime");
-    if (isLatest()) topArtists.value = res.data;
-  } catch (e) {
-    if (isLatest()) {
-      artistsError.value = errorText(e);
-      topArtists.value = [];
-    }
-  } finally {
-    if (isLatest()) artistsLoading.value = false;
-  }
-}
-
-const dashSummary = ref<StatsSummary | null>(null);
-const dashGuard = latestGuard();
-async function loadDashSummary() {
-  const isLatest = dashGuard();
-  try {
-    const res = await getSummary(window_.value, playlist.value);
-    if (isLatest()) dashSummary.value = res.data;
-  } catch {
-    if (isLatest()) dashSummary.value = null;
-  }
-}
-
-// --- heatmap ---
-const heatMetric = ref<Metric>("streams");
-const heatCells = ref<WeekHourCell[]>([]);
-const heatLoading = ref(false);
-const heatError = ref<string | null>(null);
-const heatGuard = latestGuard();
-async function loadHeat() {
-  const isLatest = heatGuard();
-  heatLoading.value = true;
-  heatError.value = null;
-  try {
-    const res = await getWeekHourGrid(window_.value, playlist.value, heatMetric.value);
-    if (isLatest()) heatCells.value = res.data;
-  } catch (e) {
-    if (isLatest()) heatError.value = errorText(e);
-  } finally {
-    if (isLatest()) heatLoading.value = false;
-  }
-}
-
-function loadAll() {
-  loadGenreSummary();
-  loadGroups();
-  loadOverTime();
-  loadEras();
-  loadTopSong();
-  loadEarworms();
-  loadHighlights();
-  loadSkipRates();
-  loadExplore();
-  loadTopArtists();
-  loadDashSummary();
-  loadHeat();
-}
-
-watch([window_, playlist], loadAll, { immediate: true, deep: true });
-watch(metric, () => {
-  loadOverTime();
-  loadEras();
-  loadExplore();
-});
-watch(level, () => {
-  // keys differ per level (and a few overlap, e.g. "techno"): drop the old eras so
-  // the header and the in-band labels never mix levels while the new ones load
-  eras.value = null;
-  loadOverTime();
-  loadEras();
-});
-watch(heatMetric, loadHeat);
-
-// --- derived: streamgraph ---
-/**
- * key → index in rule order on the current level (`groups` or `broad` from
- * /api/genres/groups, stable across windows); falls back to the row order.
- */
-const groupIndex = computed(() => {
-  const map = new Map<string, number>();
-  const order = level.value === "broad" ? (groups.value?.broad ?? []) : (groups.value?.groups ?? []);
-  order.forEach((g, i) => map.set(g.key, i));
-  return map;
-});
-const levelNoun = computed(() => (level.value === "broad" ? "broad genre group" : "genre group"));
-const streamRows = computed<StreamRow[]>(() =>
-  (overTime.value?.rows ?? []).map((r, i) => ({
-    key: r.key,
-    label: r.label,
-    color: groupColor(groupIndex.value.get(r.key) ?? i, theme.value),
+const times = computed(() =>
+  (overTime.data.value?.buckets ?? []).map((b) => bucketTime(b, step.value)),
+)
+const sections = computed(() => {
+  const list = (eras.data.value?.eras ?? []).map(({ group, label, start, end }) => ({
+    from: dayTime(`${start}-01-01`),
+    label: genreName(group, eras.shown.value, label),
+    note: start === end ? String(start) : `${start}–${end}`,
   }))
-);
-const streamValues = computed(() => overTime.value?.values ?? []);
-const streamBuckets = computed(() => overTime.value?.buckets ?? []);
-const bucketLabel = computed(() => (b: string) => formatBucket(b, granularity.value));
+  // A short time lies within a single one, which says nothing.
+  return list.length > 1 ? list : []
+})
+/** Evens out months over years, but not the days of a week. */
+const smooth = computed(() => (step.value === 'day' ? 0 : 2))
 
-const coverageNote = computed(() => {
-  const s = genreSummary.value;
-  const unit = metric.value === "playtime" ? "listened time" : "plays";
-  if (!s) return `Shares of ${unit} per ${granularity.value}, by ${levelNoun.value}.`;
-  return `Genres cover ${Math.round(s.coverage.share * 100)}% of listened time; shares of covered ${unit} by ${levelNoun.value}.`;
-});
+/* ---- Artists -------------------------------------------------------------------------------- */
 
-// --- derived: stat strip ---
-const earwormMonth = computed(() => {
-  const e = earworms.value[0];
-  if (!e) return "";
-  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(localDate(e.weekStart));
-});
+const explore = useData<ExploreObsessYear[]>(() =>
+  query('/record/explore-obsess', { ...params.value, metric: measure.value }),
+)
+const exploreLines = computed(() => {
+  const rows = explore.data.value ?? []
+  const line = (name: string, value: (row: ExploreObsessYear) => number) => ({
+    name,
+    points: rows.map((row): [number, number] => [dayTime(`${row.year}-01-01`), value(row)]),
+  })
+  return [
+    line(t('eras.newArtists'), (row) => row.newArtistShare),
+    line(t('eras.top10'), (row) => row.top10Share),
+  ]
+})
+const yearOf = (time: number) => String(new Date(time).getFullYear())
 
-/**
- * First vs. last FULL year: years with fewer than 500 plays are ignored, and so
- * is the current calendar year (it isn't over yet) unless it is the only one.
- */
-const skipStat = computed(() => {
-  const rows = skipRates.value;
-  if (!rows) return null;
-  const thisYear = new Date().getFullYear();
-  let full = rows.filter((r) => r.plays >= 500 && r.year !== thisYear);
-  if (!full.length) full = rows.filter((r) => r.plays >= 500);
-  if (!full.length) return { value: "—", sub: "not enough plays per year" };
-  const first = full[0]!;
-  const last = full[full.length - 1]!;
-  const pct = (r: SkipRateYear) => `${(r.skipRate * 100).toFixed(1)}%`;
-  if (first.year === last.year) return { value: pct(first), sub: `${first.year}` };
-  return { value: `${pct(first)} → ${pct(last)}`, sub: `${first.year} vs ${last.year}` };
-});
-
-// --- derived: explore, then obsess ---
-const exploreLabels = computed(() => explore.value.map((r) => String(r.year)));
-const exploreSeries = computed<LineSeries[]>(() => [
-  {
-    name: "New artists",
-    color: artistColor(0, theme.value),
-    values: explore.value.map((r) => Math.round(r.newArtistShare * 1000) / 10),
-  },
-  {
-    name: "Top 10 artists",
-    color: artistColor(1, theme.value),
-    values: explore.value.map((r) => Math.round(r.top10Share * 1000) / 10),
-  },
-]);
-const percentLabel = (n: number) => `${n.toFixed(1)}%`;
-
-// --- derived: bars ---
-const barItems = computed<BarItem[]>(() =>
-  topArtists.value.map((a) => ({ name: a.artistName, hours: a.playtimeMs / 3_600_000, streams: a.streams }))
-);
-const barsSubtitle = computed(() =>
-  dashSummary.value
-    ? `Total hours, ${formatNumber(dashSummary.value.distinctArtists)} artists in total`
-    : "Total hours per artist"
-);
+const artists = useData<TopRow[]>(() =>
+  query('/top/artists', { ...params.value, limit: 8, total: 0, sort: 'playtime' }),
+)
+const summary = useData<StatsSummary>(() => query('/stats/summary', params.value))
 </script>
 
 <template>
-  <div class="eras-page">
-    <div class="filter-row">
-      <DateRangeFilter v-model="window_" :busy="isFetching" />
-      <PlaylistFilter v-model="playlist" :window="window_" />
-      <div class="toggles">
-        <div class="toggle-group">
-          <span id="eras-detail-label" class="toggle-label">Detail</span>
-          <div class="mini-tabs" role="tablist" aria-labelledby="eras-detail-label">
-            <button
-              type="button"
-              role="tab"
-              class="mini-tab"
-              :class="{ active: level === 'group' }"
-              :aria-selected="level === 'group'"
-              @click="level = 'group'"
-            >
-              Groups
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="mini-tab"
-              :class="{ active: level === 'broad' }"
-              :aria-selected="level === 'broad'"
-              @click="level = 'broad'"
-            >
-              Broad
-            </button>
+  <div class="page eras">
+    <PageHeader :title="t('nav.eras')" />
+    <PlayFilterBar :filter="filter"
+      ><MeasureSelect v-model="filter.values.measure"
+    /></PlayFilterBar>
+
+    <div class="stat-grid">
+      <StatTile
+        :label="t('eras.mostPlayed')"
+        :value="song ? streams(song.streams) : '–'"
+        :hint="song && `${song.trackName}, ${song.artistName}`"
+        :busy="topSong.loading.value"
+      />
+      <StatTile
+        :label="t('eras.earworm')"
+        :value="worm ? streams(worm.plays) : '–'"
+        :hint="
+          worm &&
+          t('eras.earwormHint', {
+            track: worm.trackName,
+            artist: worm.artistName,
+            month: formatMonth(worm.weekStart.slice(0, 7), true),
+          })
+        "
+        :busy="earworms.loading.value"
+      />
+      <StatTile
+        :label="t('eras.streak')"
+        :value="streak ? tn('time.days', streak.days) : '–'"
+        :hint="
+          streak
+            ? t('time.fromTo', { from: formatDate(streak.from), to: formatDate(streak.to) })
+            : undefined
+        "
+        :busy="highlights.loading.value"
+      />
+      <StatTile
+        :label="t('eras.skipped')"
+        :value="skipRates.data.value ? skipped.value : '–'"
+        :hint="skipRates.data.value ? skipped.hint : undefined"
+        :busy="skipRates.loading.value"
+      />
+    </div>
+
+    <div class="box-grid">
+      <DataBox
+        class="span-all"
+        :title="t('eras.shares')"
+        :subtitle="
+          share === undefined ? undefined : t('eras.sharesHint', { share: formatPercent(share) })
+        "
+        :state="overTime"
+        :empty="!times.length"
+      >
+        <template #action>
+          <SegmentedControl
+            v-model="level"
+            size="sm"
+            :label="t('eras.level')"
+            :options="[
+              { value: 'group', label: t('eras.groups') },
+              { value: 'broad', label: t('eras.broad') },
+            ]"
+          />
+        </template>
+        <AreaChart
+          :title="t('eras.shares')"
+          :times="times"
+          :series="genreAreas(overTime.data.value!, overTime.shown.value.level)"
+          :sections="sections"
+          :height="380"
+          :smooth="smooth"
+          :time-name="(time) => bucketName(time, step)"
+        />
+      </DataBox>
+
+      <DataBox
+        class="wide-in-threes"
+        :title="t('eras.explore')"
+        :subtitle="t('eras.exploreHint')"
+        :state="explore"
+        :empty="!explore.data.value?.length"
+      >
+        <!-- A single year is no development. -->
+        <dl v-if="explore.data.value!.length === 1" class="pairs">
+          <div v-for="{ name, points } in exploreLines" :key="name">
+            <dt>{{ name }}</dt>
+            <dd>{{ formatPercent(points[0]![1]) }}</dd>
           </div>
-        </div>
-        <div class="mini-tabs" role="tablist" aria-label="Measure listening by">
-          <button
-            type="button"
-            role="tab"
-            class="mini-tab"
-            :class="{ active: metric === 'playtime' }"
-            :aria-selected="metric === 'playtime'"
-            @click="metric = 'playtime'"
-          >
-            Hours
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="mini-tab"
-            :class="{ active: metric === 'streams' }"
-            :aria-selected="metric === 'streams'"
-            @click="metric = 'streams'"
-          >
-            Streams
-          </button>
-        </div>
-      </div>
-    </div>
+        </dl>
+        <LineChart
+          v-else
+          :title="t('eras.explore')"
+          :lines="exploreLines"
+          :max="1"
+          :format="formatPercent"
+          :time-name="yearOf"
+        />
+      </DataBox>
 
-    <div class="grid">
-      <div class="span-12">
-        <ChartCard
-          :title="metric === 'playtime' ? 'What I listened to, share of music time by genre' : 'What I listened to, share of plays by genre'"
-          :subtitle="coverageNote"
-          :loading="overTimeLoading"
-          :error="overTimeError"
-          :empty="!streamBuckets.length"
-          skeleton="line"
-          :skeleton-height="streamHeight"
-        >
-          <GenreStreamgraph
-            :buckets="streamBuckets"
-            :rows="streamRows"
-            :values="streamValues"
-            :eras="eras?.eras ?? []"
-            :years="eras?.years ?? []"
-            :height="streamHeight"
-            :format-bucket="bucketLabel"
-            :aria-label="`Share of listening per bucket, by ${levelNoun}`"
-          />
-        </ChartCard>
-      </div>
-    </div>
+      <DataBox
+        :title="t('eras.artists')"
+        :subtitle="
+          summary.data.value
+            ? t('eras.artistsHint', { count: formatNumber(summary.data.value.distinctArtists) })
+            : undefined
+        "
+        :state="artists"
+        :empty="!artists.data.value?.length"
+      >
+        <BarChart
+          kind="rows"
+          :title="t('eras.artists')"
+          :labels="artists.data.value!.map((row) => row.artistName!)"
+          :series="[
+            {
+              name: t('overview.time'),
+              values: artists.data.value!.map((row) => row.playtimeMs),
+            },
+          ]"
+          :format="hours"
+        />
+      </DataBox>
 
-    <div class="kpi-row">
-      <StatCard
-        label="Plays of one song"
-        :value="topSong ? `${formatNumber(topSong.streams)} plays` : topSongLoading ? null : '—'"
-        :sub="topSong ? `${topSong.trackName} · ${topSong.artistName}` : undefined"
-        :loading="topSongLoading"
-      />
-      <StatCard
-        label="Worst earworm (7 days)"
-        :value="earworms[0] ? `${formatNumber(earworms[0].plays)} plays` : earwormsLoading ? null : '—'"
-        :sub="earworms[0] ? `${earworms[0].trackName} · ${earworms[0].artistName} · ${earwormMonth}` : undefined"
-        :loading="earwormsLoading"
-      />
-      <StatCard
-        label="Days in a row with a stream"
-        :value="highlights?.longestStreak ? `${formatNumber(highlights.longestStreak.days)} days` : highlights ? '—' : null"
-        :sub="highlights?.longestStreak ? `${formatDate(highlights.longestStreak.from)} to ${formatDate(highlights.longestStreak.to)}` : undefined"
-        :loading="highlightsLoading"
-      />
-      <StatCard
-        label="Skipped within 30 seconds"
-        :value="skipStat ? skipStat.value : skipLoading ? null : '—'"
-        :sub="skipStat?.sub"
-        :loading="skipLoading"
-      />
-    </div>
+      <DataBox
+        :title="t('eras.earworms')"
+        :subtitle="t('eras.earwormsHint')"
+        :state="earworms"
+        :empty="!earworms.data.value?.length"
+        kind="rows"
+      >
+        <ol class="list list-divided">
+          <li v-for="(row, i) in earworms.data.value!" :key="row.spotifyUri">
+            <RankRow
+              :rank="i + 1"
+              :name="row.trackName"
+              :sub="row.artistName"
+              :value="streams(row.plays)"
+              :note="t('time.weekOf', { date: formatDate(row.weekStart) })"
+            />
+          </li>
+        </ol>
+      </DataBox>
 
-    <div class="grid">
-      <div class="span-6">
-        <ChartCard
-          title="Explore, then obsess"
-          subtitle="Share of listening on artists new that year vs. on my top 10"
-          :loading="exploreLoading"
-          :error="exploreError"
-          :empty="!explore.length"
-          skeleton="line"
-          :skeleton-height="260"
-        >
-          <MultiLineChart
-            :labels="exploreLabels"
-            :series="exploreSeries"
-            :height="260"
-            :max-value="100"
-            :format-value="percentLabel"
-            aria-label="Share of listening on new artists and on the top 10 artists, per year"
-          />
-        </ChartCard>
-      </div>
-      <div class="span-6">
-        <ChartCard
-          title="Two artists, then everyone else"
-          :subtitle="barsSubtitle"
-          :loading="artistsLoading"
-          :error="artistsError"
-          :empty="!barItems.length"
-          skeleton="rows"
-        >
-          <BarList :items="barItems" aria-label="Top 8 artists by hours listened" />
-        </ChartCard>
-      </div>
-
-      <div class="span-6">
-        <ChartCard
-          title="Worst earworms"
-          subtitle="Most plays of one song within any 7 days"
-          :loading="earwormsLoading"
-          :error="earwormsError"
-          :empty="!earworms.length"
-          skeleton="rows"
-        >
-          <EarwormList :items="earworms" aria-label="Worst earworms" />
-        </ChartCard>
-      </div>
-      <div class="span-6">
-        <ChartCard
-          title="When I listen"
-          subtitle="By hour of the week"
-          :loading="heatLoading"
-          :error="heatError"
-          :empty="!heatCells.length"
-          skeleton="block"
-          :skeleton-height="200"
-        >
-          <template #actions>
-            <div class="mini-tabs" role="tablist" aria-label="Metric">
-              <button
-                type="button"
-                role="tab"
-                class="mini-tab"
-                :class="{ active: heatMetric === 'streams' }"
-                :aria-selected="heatMetric === 'streams'"
-                @click="heatMetric = 'streams'"
-              >
-                Streams
-              </button>
-              <button
-                type="button"
-                role="tab"
-                class="mini-tab"
-                :class="{ active: heatMetric === 'playtime' }"
-                :aria-selected="heatMetric === 'playtime'"
-                @click="heatMetric = 'playtime'"
-              >
-                Playtime
-              </button>
-            </div>
-          </template>
-          <HeatmapGrid :cells="heatCells" :metric="heatMetric" aria-label="Listening by weekday and hour" />
-        </ChartCard>
-      </div>
+      <WeekHourBox class="wide-in-threes" :params="params" />
     </div>
   </div>
 </template>
 
 <style scoped>
-.eras-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.eras {
+  gap: var(--space-4);
 }
 
-.filter-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.toggles {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.toggle-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.toggle-label {
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-
-.kpi-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  gap: 14px;
-  align-items: stretch;
-}
-.span-12 {
-  grid-column: span 12;
-  min-width: 0;
-}
-.span-6 {
-  grid-column: span 6;
-  min-width: 0;
-}
-.span-6 > * {
-  height: 100%;
-}
-
-.mini-tabs {
-  display: inline-flex;
-  background: var(--bg-surface-2);
-  border-radius: 8px;
-  padding: 2px;
-  gap: 2px;
-}
-.mini-tab {
-  border: none;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 4px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background-color 0.15s, color 0.15s;
-}
-.mini-tab:hover {
-  color: var(--text-1);
-}
-.mini-tab.active {
-  background: var(--bg-surface);
-  color: var(--text-1);
-  font-weight: 600;
-  box-shadow: var(--shadow-card);
-}
-.mini-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
-}
-
-/* tablet ≤ 1024 px: 4 KPI tiles in 3 columns; long values get two lines, then an ellipsis */
-@media (max-width: 1024px) {
-  .kpi-row {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .kpi-row :deep(.stat-value) {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    overflow-wrap: anywhere;
+/* Four boxes below the genres: 2 + 2, 2 + 1 and 1 + 2 in three columns, four, or 2 + 1 + 1 + 2 in six. */
+@media (min-width: 1360px) and (max-width: 1999.98px), (min-width: 3000px) {
+  .wide-in-threes {
+    grid-column: span 2;
   }
 }
-/* narrow ≤ 900 px: the half-width cards stack */
-@media (max-width: 900px) {
-  .span-6 {
-    grid-column: span 12;
-  }
-}
-/* phone ≤ 640 px: 2 KPI columns, the toggle row wraps under the filters, 36 px tap targets */
-@media (max-width: 640px) {
-  .kpi-row {
+
+/* Four key figures with long explanations. */
+@media (min-width: 720px) and (max-width: 1359.98px) {
+  .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .grid {
-    gap: 12px;
-  }
-  .toggles {
-    margin-left: 0;
-    width: 100%;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .mini-tab {
-    min-height: 36px;
-    padding: 6px 12px;
   }
 }
 </style>

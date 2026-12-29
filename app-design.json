@@ -1,0 +1,7 @@
+{
+  "commit": "4f0cbfd902",
+  "parts": ["core", "sidebar", "filters", "charts", "tooling"],
+  "paths": {
+    "": "frontend/"
+  }
+}

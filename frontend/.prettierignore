@@ -1,0 +1,5 @@
+dist/
+hub-dev/
+node_modules/
+data/
+package-lock.json

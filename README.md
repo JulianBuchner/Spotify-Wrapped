@@ -16,7 +16,7 @@ Spotify Web API ──(poll every 15s)──► Fastify backend ──► SQLite
 
 - The **poller** calls Spotify's `currently-playing` endpoint, deduplicates polling jitter (while repeat-one loops and restarts count as new plays), and stores one row per play: track, artist, album, timestamp, duration — plus the **playback context** (which playlist/album/artist it was played from, with the playlist name resolved via a second API call).
 - The **API** aggregates that play log into summaries, time series, top lists, "wrapped"-style fun facts, search, and per-song/artist/album detail.
-- The **dashboard** shows it all with a date-range filter, playlist filter, dark/light mode, and a pannable/zoomable canvas visualization of every play (x = date, y = time of day).
+- The **dashboard** shows it all with a date-range filter, playlist filter, German and English, dark/light mode, and a pannable/zoomable canvas visualization of every play (x = date, y = time of day).
 
 ## Stack
 
@@ -24,7 +24,7 @@ Spotify Web API ──(poll every 15s)──► Fastify backend ──► SQLite
 |---|---|
 | Backend | Node.js 20, TypeScript, [Fastify](https://fastify.dev) 5, [Prisma](https://prisma.io) 7 (better-sqlite3 adapter), axios |
 | Database | SQLite (single `dev.db` file) |
-| Frontend | Vue 3 (`<script setup>` + TypeScript), Vite 7, vue-router 4, hand-rolled SVG/canvas charts (no chart library) |
+| Frontend | Vue 3 (`<script setup>` + TypeScript), Vite 8, vue-router 5, pinia, ECharts, two own canvas drawings; shared design from the repo `App-Design` |
 | Hosting | Raspberry Pi, pm2, daily SQLite backups via cron |
 
 ## Repository layout
@@ -52,8 +52,8 @@ npm run dev                 # API on http://localhost:3000, poller starts
 # 2. Frontend — point it at the API and run
 cd ../frontend
 npm install
-echo VITE_API_BASE_URL="http://127.0.0.1:3000" > .env
-npm run dev                 # dashboard on http://localhost:5173/Spotify-Wrapped/
+cp .env.example .env        # PORT = port of the backend, the UI gets the next one
+npm run dev                 # dashboard on http://127.0.0.1:<PORT + 1>/Spotify-Wrapped/
 ```
 
 Play something on Spotify and watch the play count climb.

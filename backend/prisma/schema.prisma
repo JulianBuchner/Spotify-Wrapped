@@ -27,12 +27,23 @@ model SpotifyAccount {
   accessToken    String
   refreshToken   String
   tokenExpiresAt DateTime
+  // The login itself: it ends 180 days later, refreshing the tokens does not extend it.
+  authorizedAt   DateTime?
 
   // Cursor so we don't scan Play table every time
   lastAfterMs    BigInt?  // unix ms timestamp used in "after="
 
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
+}
+
+// Settings of a person (X-Hub-User), on all devices: accent colour and language.
+model UserSetting {
+  user  String
+  key   String
+  value String
+
+  @@id([user, key])
 }
 
 model Play {

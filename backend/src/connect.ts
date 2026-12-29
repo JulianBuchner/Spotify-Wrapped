@@ -75,12 +75,14 @@ async function main() {
           accessToken: access_token,
           refreshToken: refresh_token,
           tokenExpiresAt: new Date(Date.now() + expires_in * 1000),
+          authorizedAt: new Date(),
         },
         create: {
           userId: user.id,
           accessToken: access_token,
           refreshToken: refresh_token,
           tokenExpiresAt: new Date(Date.now() + expires_in * 1000),
+          authorizedAt: new Date(),
         },
       });
 

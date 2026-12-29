@@ -1,783 +1,528 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch, nextTick } from "vue";
-import type { PlayPoint } from "../types";
-import { useTheme } from "../theme";
+/**
+ * Listening Cloud: a dot for every play, the date from left to right and the time of day from top to
+ * bottom. Built for more than 200,000 plays: flat arrays, only the visible part is drawn, and dots
+ * that would land on the same pixel are drawn once.
+ *
+ * Both directions zoom on their own: the wheel for the date, Shift and the wheel for the time of day,
+ * two fingers in the direction they move apart, or `zoomX` and `zoomY` from outside. Dragging moves.
+ */
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { t } from '@/i18n'
+import { formatClock, formatDate } from '@/i18n/format'
+import { dateLabel, dateTicks, hourLabel, hourTicks } from '@/lib/cloudAxis'
+import { toDay } from '@/lib/days'
+import { useSettingsStore } from '@/stores/settings'
+import type { HistoryPoints } from '@shared/types'
 
 const props = defineProps<{
-  points: PlayPoint[];
-  highlight?: string;
-}>();
+  /** Ascending by time. */
+  points: HistoryPoints
+  /** Plays whose track or artist contains this text stand out. */
+  mark?: string
+}>()
+/** Zoom as 0 to 100, for a slider. */
+const zoomX = defineModel<number>('zoomX', { default: 0 })
+const zoomY = defineModel<number>('zoomY', { default: 0 })
+const emit = defineEmits<{ marked: [count: number | null] }>()
 
-const { theme } = useTheme();
+const DAY_MS = 86_400_000
+/** Room for the axes, and for half a dot at the other two edges. */
+const M = { left: 46, right: 14, top: 12, bottom: 28 }
+const MAX_X = 2000
+/** One hour fills the height. */
+const MAX_Y = 24
+/** Share of the time shown that stays empty before the first and after the last play. */
+const PAD = 0.02
+const RADIUS = 2.6
+/** From so many dots on they are squares: nobody sees the difference and they are drawn faster. */
+const SQUARES_FROM = 30_000
+/** Dots in one path. */
+const CHUNK = 4000
+const PICK_PX = 8
 
-const container = ref<HTMLDivElement | null>(null);
-const canvas = ref<HTMLCanvasElement | null>(null);
-// `flip`: within 180px of the right edge the tooltip opens to the left of the cursor
-const tooltip = ref<{ x: number; y: number; text: string; flip: boolean } | null>(null);
+const settings = useSettingsStore()
+const box = ref<HTMLElement | null>(null)
+const canvas = ref<HTMLCanvasElement | null>(null)
+const tooltip = ref<{ x: number; y: number; index: number } | null>(null)
 
-const DAY_MS = 86_400_000;
-const TWO_PI = Math.PI * 2;
-const CHUNK = 4000; // dots per fill() — bounds path complexity
+/* ---- Plays --------------------------------------------------------------------------- */
 
-// layout (css pixels)
-const M_LEFT = 46;
-const M_RIGHT = 14;
-const M_TOP = 12;
-const M_BOTTOM = 26;
+/** Time of day of each play, 0 to 24, in the time zone of the device. */
+let hours = new Float64Array(0)
+/** 1 = marked; null = nothing to look for. */
+let marked: Uint8Array | null = null
+/** Lower case, made with the first search. */
+let words: string[] | null = null
 
-// --- view state ------------------------------------------------------------
-// x/time: pan + zoom (viewT0 = ts at the left plot edge)
-let viewT0 = 0;
-let pxPerMs = 1;
-let tMin = 0;
-let tMax = 1;
-let fitPxPerMs = 1;
+function readPlays() {
+  const { t: times } = props.points
+  hours = new Float64Array(times.length)
+  times.forEach((time, i) => {
+    const date = new Date(time)
+    hours[i] = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600
+  })
+  words = null
+  readMark()
+}
 
-// y/hours: pan + zoom. yFactor 1 = the full 0–24h day fits the plot;
-// higher values stretch the day so plays within one day get breathing room.
-// viewH0 = hour at the top plot edge, clamped so the view stays inside 0–24.
-let yFactor = 1;
-let viewH0 = 0;
-
-const X_MAX_FACTOR = 2000; // matches the old wheel-zoom cap
-const Y_MAX_FACTOR = 24; // 24× = one hour spans the whole plot height
-
-// Slider positions 0..100, mapped exponentially to the zoom factors.
-const xZoomSlider = ref(0);
-const yZoomSlider = ref(0);
-let syncingSliders = false; // guard: wheel/reset writes sliders w/o re-applying
-
-let cssW = 1;
-let cssH = 1;
-let dpr = 1;
-let ctx: CanvasRenderingContext2D | null = null;
-let ro: ResizeObserver | null = null;
-let didFit = false;
-let rafId = 0;
-
-let dragging = false;
-let lastDragX = 0;
-let lastDragY = 0;
-
-// ---------------------------------------------------------------------------
-// Flat buffers — the hot loops must never touch Vue's reactive proxies or do
-// per-frame string work. Rebuilt once whenever props.points changes.
-// points arrive sorted by ts ascending (the API orders by playedAt), which
-// lets render/hover binary-search the visible range instead of scanning all.
-// ---------------------------------------------------------------------------
-let count = 0;
-let tsArr = new Float64Array(0);
-let hourArr = new Float64Array(0);
-let trackRaw: string[] = [];
-let artistRaw: string[] = [];
-let playlistRaw: (string | null)[] = [];
-let trackLower: string[] = [];
-let artistLower: string[] = [];
-
-// 1 = matches the current highlight query; null when no query is active.
-// Recomputed once per query change — not per frame, not per keystroke render.
-let matchMask: Uint8Array | null = null;
-
-// Pixel-dedupe grid: one Int32 per css pixel holding the stamp of the last
-// pass that drew there. Zoomed out, most of 190k dots collapse onto the same
-// pixels — skipping those cuts the drawn arcs to roughly the visible pixels.
-let grid = new Int32Array(0);
-let gridW = 0;
-let gridH = 0;
-let stamp = 0;
-
-function rebuildBuffers() {
-  const pts = props.points;
-  const n = pts.length;
-  count = n;
-  tsArr = new Float64Array(n);
-  hourArr = new Float64Array(n);
-  trackRaw = new Array(n);
-  artistRaw = new Array(n);
-  playlistRaw = new Array(n);
-  trackLower = new Array(n);
-  artistLower = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const p = pts[i]!;
-    tsArr[i] = p.ts;
-    hourArr[i] = p.hour;
-    trackRaw[i] = p.track;
-    artistRaw[i] = p.artist;
-    playlistRaw[i] = p.playlist;
-    trackLower[i] = p.track.toLowerCase();
-    artistLower[i] = p.artist.toLowerCase();
+function readMark() {
+  const text = props.mark?.trim().toLowerCase()
+  if (!text) {
+    marked = null
+    return emit('marked', null)
   }
-  recomputeMask();
+  const { track, artist } = props.points
+  words ??= track.map((name, i) => `${name}\n${artist[i]}`.toLowerCase())
+  marked = Uint8Array.from(words, (word) => (word.includes(text) ? 1 : 0))
+  emit(
+    'marked',
+    marked.reduce((sum, hit) => sum + hit, 0),
+  )
 }
 
-function recomputeMask() {
-  const q = (props.highlight ?? "").trim().toLowerCase();
-  if (!q) {
-    matchMask = null;
-    return;
+/** First play at `time` or later. */
+function indexAt(time: number): number {
+  const { t: times } = props.points
+  let [low, high] = [0, times.length]
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (times[middle]! < time) low = middle + 1
+    else high = middle
   }
-  const mask = new Uint8Array(count);
-  for (let i = 0; i < count; i++) {
-    if (artistLower[i]!.includes(q) || trackLower[i]!.includes(q)) mask[i] = 1;
-  }
-  matchMask = mask;
+  return low
 }
 
-/** First index with tsArr[i] >= v (tsArr is ascending). */
-function lowerBound(v: number): number {
-  let lo = 0;
-  let hi = count;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (tsArr[mid]! < v) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
+/* ---- View ---------------------------------------------------------------------------- */
+
+let width = 1
+let height = 1
+/** Time at the left edge, and milliseconds per pixel when everything is visible. */
+let from = 0
+let fitScale = 1
+/** Pixels per millisecond */
+let scaleX = 1
+/** Hour at the upper edge, and how often the height of a day fits into the plot. */
+let top = 0
+let factorY = 1
+
+const plotW = () => Math.max(1, width - M.left - M.right)
+const plotH = () => Math.max(1, height - M.top - M.bottom)
+const scaleY = () => (plotH() / 24) * factorY
+const xOf = (time: number) => M.left + (time - from) * scaleX
+const yOf = (hour: number) => M.top + (hour - top) * scaleY()
+const timeAt = (x: number) => from + (x - M.left) / scaleX
+const hourAt = (y: number) => top + (y - M.top) / scaleY()
+
+const limit = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
+const keepDay = () => (top = limit(top, 0, 24 - 24 / factorY))
+
+function fitDates() {
+  const { t: times } = props.points
+  const first = times[0] ?? Date.now()
+  const span = Math.max(times.at(-1)! - first || 0, DAY_MS)
+  scaleX = fitScale = plotW() / (span * (1 + 2 * PAD))
+  from = first - span * PAD
 }
 
-function plotW() {
-  return Math.max(1, cssW - M_LEFT - M_RIGHT);
-}
-function plotH() {
-  return Math.max(1, cssH - M_TOP - M_BOTTOM);
+/** Slider and factor: the same way on the slider is the same factor. */
+const toSlider = (factor: number, max: number) =>
+  limit((100 * Math.log(factor)) / Math.log(max), 0, 100)
+const toFactor = (slider: number, max: number) => max ** (slider / 100)
+
+/** What the sliders were set to from in here: that is no wish of the person. */
+let ownX = 0
+let ownY = 0
+function moved() {
+  zoomX.value = ownX = toSlider(scaleX / fitScale, MAX_X)
+  zoomY.value = ownY = toSlider(factorY, MAX_Y)
+  tooltip.value = null
+  schedule()
 }
 
-// --- y transform -------------------------------------------------------------
-function pxPerHour() {
-  return (plotH() / 24) * yFactor;
-}
-function visibleHours() {
-  return 24 / yFactor;
-}
-function clampViewH0(h: number) {
-  return Math.min(Math.max(h, 0), 24 - visibleHours());
-}
-function yToPx(hour: number) {
-  return M_TOP + (hour - viewH0) * pxPerHour();
-}
-function pxToHour(py: number) {
-  return viewH0 + (py - M_TOP) / pxPerHour();
+/** The date and the hour at this point stay where they are. */
+function zoomAt(x: number, y: number, byX: number, byY: number) {
+  const [time, hour] = [timeAt(x), hourAt(y)]
+  scaleX = limit(scaleX * byX, fitScale / 2, fitScale * MAX_X)
+  from = time - (x - M.left) / scaleX
+  factorY = limit(factorY * byY, 1, MAX_Y)
+  top = hour - (y - M.top) / scaleY()
+  keepDay()
 }
 
-function computeDomain() {
-  if (!count) {
-    tMin = Date.now() - DAY_MS;
-    tMax = Date.now();
-    return;
-  }
-  tMin = tsArr[0]!;
-  tMax = tsArr[count - 1]!;
-  if (tMax <= tMin) tMax = tMin + DAY_MS;
+function moveBy(dx: number, dy: number) {
+  from -= dx / scaleX
+  top -= dy / scaleY()
+  keepDay()
 }
 
-function fitView() {
-  computeDomain();
-  const pad = 0.02;
-  const span = (tMax - tMin) * (1 + pad * 2);
-  pxPerMs = plotW() / span;
-  fitPxPerMs = pxPerMs;
-  viewT0 = tMin - (tMax - tMin) * pad;
-  didFit = true;
+const centre = () => [M.left + plotW() / 2, M.top + plotH() / 2] as const
+watch(zoomX, (value) => {
+  if (value === ownX) return
+  zoomAt(...centre(), (fitScale * toFactor(value, MAX_X)) / scaleX, 1)
+  tooltip.value = null
+  schedule()
+})
+watch(zoomY, (value) => {
+  if (value === ownY) return
+  zoomAt(...centre(), 1, toFactor(value, MAX_Y) / factorY)
+  tooltip.value = null
+  schedule()
+})
+
+function fit() {
+  factorY = 1
+  top = 0
+  fitDates()
+  moved()
+}
+defineExpose({ fit })
+
+/* ---- Drawing --------------------------------------------------------------------------- */
+
+let ctx: CanvasRenderingContext2D | null = null
+/** The dots alone, opaque. They get see-through together, or they would be darker where two overlap. */
+let layer: CanvasRenderingContext2D | null = null
+let frame = 0
+/** For each pixel the last pass that drew there. */
+let drawn = new Int32Array(0)
+let pass = 0
+
+function schedule() {
+  frame ||= requestAnimationFrame(() => {
+    frame = 0
+    draw()
+  })
 }
 
-function xToPx(ts: number) {
-  return M_LEFT + (ts - viewT0) * pxPerMs;
-}
-function pxToTs(px: number) {
-  return viewT0 + (px - M_LEFT) / pxPerMs;
-}
-
-// --- slider <-> factor mapping -----------------------------------------------
-function xFactorFromSlider(v: number) {
-  return Math.pow(X_MAX_FACTOR, v / 100);
-}
-function yFactorFromSlider(v: number) {
-  return Math.pow(Y_MAX_FACTOR, v / 100);
-}
-function sliderFromXFactor(f: number) {
-  return Math.min(100, Math.max(0, (100 * Math.log(f)) / Math.log(X_MAX_FACTOR)));
-}
-function sliderFromYFactor(f: number) {
-  return Math.min(100, Math.max(0, (100 * Math.log(f)) / Math.log(Y_MAX_FACTOR)));
-}
-
-/** Reflect the current view factors in the sliders without re-applying them. */
-function syncSliders() {
-  syncingSliders = true;
-  xZoomSlider.value = sliderFromXFactor(pxPerMs / fitPxPerMs);
-  yZoomSlider.value = sliderFromYFactor(yFactor);
-  nextTick(() => {
-    syncingSliders = false;
-  });
-}
-
-watch(xZoomSlider, (v) => {
-  if (syncingSliders) return;
-  // zoom around the plot center so the slider feels stable
-  const centerTs = pxToTs(M_LEFT + plotW() / 2);
-  pxPerMs = fitPxPerMs * xFactorFromSlider(v);
-  viewT0 = centerTs - plotW() / 2 / pxPerMs;
-  tooltip.value = null;
-  scheduleRender();
-});
-
-watch(yZoomSlider, (v) => {
-  if (syncingSliders) return;
-  const centerHour = viewH0 + visibleHours() / 2;
-  yFactor = yFactorFromSlider(v);
-  viewH0 = clampViewH0(centerHour - visibleHours() / 2);
-  tooltip.value = null;
-  scheduleRender();
-});
-
-function resizeCanvas() {
-  const c = canvas.value;
-  const cont = container.value;
-  if (!c || !cont) return;
-  cssW = cont.clientWidth;
-  cssH = cont.clientHeight;
-  dpr = window.devicePixelRatio || 1;
-  c.width = Math.round(cssW * dpr);
-  c.height = Math.round(cssH * dpr);
-  c.style.width = cssW + "px";
-  c.style.height = cssH + "px";
-}
-
-function scheduleRender() {
-  if (rafId) return;
-  rafId = requestAnimationFrame(() => {
-    rafId = 0;
-    render();
-  });
-}
-
-function niceXStep(spanDays: number): "year" | "month" | "week" | "day" {
-  const spanYears = spanDays / 365;
-  if (spanDays <= 14) return "day";
-  if (spanDays <= 120) return "week";
-  if (spanYears < 1.5) return "month";
-  return "year";
-}
-
-function buildXTicks(): { x: number; label: string }[] {
-  const visT0 = pxToTs(M_LEFT);
-  const visT1 = pxToTs(cssW - M_RIGHT);
-  const spanDays = Math.max(1, (visT1 - visT0) / DAY_MS);
-  const step = niceXStep(spanDays);
-  const ticks: { x: number; label: string }[] = [];
-
-  const fmt = (ts: number) => {
-    if (step === "year") return new Intl.DateTimeFormat(undefined, { year: "numeric" }).format(ts);
-    if (step === "month") return new Intl.DateTimeFormat(undefined, { year: "2-digit", month: "short" }).format(ts);
-    return new Intl.DateTimeFormat(undefined, { month: "short", day: "2-digit" }).format(ts);
-  };
-
-  const start = new Date(visT0);
-  let cur: number;
-  if (step === "year") {
-    cur = new Date(start.getFullYear(), 0, 1).getTime();
-    while (cur <= visT1) {
-      ticks.push({ x: xToPx(cur), label: fmt(cur) });
-      cur = new Date(new Date(cur).getFullYear() + 1, 0, 1).getTime();
-    }
-  } else if (step === "month") {
-    cur = new Date(start.getFullYear(), start.getMonth(), 1).getTime();
-    while (cur <= visT1) {
-      ticks.push({ x: xToPx(cur), label: fmt(cur) });
-      const d = new Date(cur);
-      cur = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
-    }
-  } else if (step === "week") {
-    const day = (start.getDay() + 6) % 7; // 0 = Monday
-    cur = new Date(start.getFullYear(), start.getMonth(), start.getDate() - day).getTime();
-    while (cur <= visT1) {
-      ticks.push({ x: xToPx(cur), label: fmt(cur) });
-      cur += 7 * DAY_MS;
-    }
-  } else {
-    cur = new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime();
-    while (cur <= visT1) {
-      ticks.push({ x: xToPx(cur), label: fmt(cur) });
-      cur += DAY_MS;
-    }
-  }
-  return ticks;
-}
-
-/** Hour gridlines adapt to the vertical zoom (6h steps down to 15min). */
-function buildYTicks(): { y: number; label: string }[] {
-  const visH = visibleHours();
-  const h1 = viewH0 + visH;
-  const steps = [6, 3, 1, 0.5, 0.25];
-  let step = steps[0]!;
-  for (const s of steps) {
-    step = s;
-    if (visH / s >= 4) break;
-  }
-  const ticks: { y: number; label: string }[] = [];
-  const start = Math.ceil(viewH0 / step) * step;
-  for (let h = start; h <= h1 + 1e-9; h += step) {
-    const hh = Math.floor(h);
-    const mm = Math.round((h - hh) * 60);
-    ticks.push({ y: yToPx(h), label: `${hh}:${String(mm).padStart(2, "0")}` });
-  }
-  return ticks;
-}
-
-/** Theme colors, read from the CSS custom properties at render time. */
-function themeColors() {
-  const style = getComputedStyle(document.documentElement);
-  return {
-    grid: style.getPropertyValue("--axis").trim() || "#888",
-    label: style.getPropertyValue("--text-3").trim() || "#888",
-    series: style.getPropertyValue("--series").trim() || "#0891b2",
-    dim: style.getPropertyValue("--series-dim").trim() || "rgba(120,120,120,0.3)",
-  };
-}
-
-// Above this many points in the visible range, dots render as squares —
-// at that density the shape is indistinguishable and rects rasterize far
-// faster than arcs (no bezier curves).
-const RECT_THRESHOLD = 30_000;
-
-/**
- * Draw one pass of dots over the visible index range.
- * wantMatch: -1 = all points, 0/1 = only points with that matchMask value.
- * shapeCount: how many dots this pass will roughly draw — decides
- * squares vs circles (defaults to the whole visible range).
- */
-function drawPass(
-  i0: number,
-  i1: number,
-  wantMatch: -1 | 0 | 1,
-  radius: number,
-  shapeCount = i1 - i0
+function drawDots(
+  [first, last]: [number, number],
+  wanted: 0 | 1 | null,
+  { color, radius, alpha }: { color: string; radius: number; alpha: number },
 ) {
-  if (!ctx) return;
-  const left = M_LEFT - 3;
-  const right = cssW - M_RIGHT + 3;
-  const top = M_TOP - 3;
-  const bottom = M_TOP + plotH() + 3;
-  const hourScale = pxPerHour();
-  const mask = matchMask;
-  const asRect = shapeCount > RECT_THRESHOLD;
-  const size = radius * 2;
+  if (!ctx || !layer) return
+  const { t: times } = props.points
+  const isWanted = (i: number) => wanted === null || marked![i] === wanted
+  let count = 0
+  for (let i = first; i < last; i++) if (isWanted(i)) count++
+  const squares = count > SQUARES_FROM
+  const perHour = scaleY()
+  const [right, bottom] = [width - M.right + 3, M.top + plotH() + 3]
 
-  stamp++;
-  let inPath = 0;
-  ctx.beginPath();
-  for (let i = i0; i < i1; i++) {
-    if (wantMatch >= 0 && mask![i] !== wantMatch) continue;
-    const x = M_LEFT + (tsArr[i]! - viewT0) * pxPerMs;
-    if (x < left || x > right) continue;
-    const y = M_TOP + (hourArr[i]! - viewH0) * hourScale;
-    if (y < top || y > bottom) continue;
-
-    // pixel dedupe — dots that land on an already-drawn pixel add nothing
-    const gi = (y | 0) * gridW + (x | 0);
-    if (grid[gi] === stamp) continue;
-    grid[gi] = stamp;
-
-    if (asRect) {
-      ctx.rect(x - radius, y - radius, size, size);
-    } else {
-      ctx.moveTo(x + radius, y);
-      ctx.arc(x, y, radius, 0, TWO_PI);
+  layer.clearRect(0, 0, width, height)
+  layer.fillStyle = color
+  layer.beginPath()
+  pass++
+  let inPath = 0
+  for (let i = first; i < last; i++) {
+    if (!isWanted(i)) continue
+    const x = M.left + (times[i]! - from) * scaleX
+    const y = M.top + (hours[i]! - top) * perHour
+    if (x < M.left - 3 || x > right || y < M.top - 3 || y > bottom) continue
+    const pixel = (y | 0) * width + (x | 0)
+    if (drawn[pixel] === pass) continue
+    drawn[pixel] = pass
+    if (squares) layer.rect(x - radius, y - radius, 2 * radius, 2 * radius)
+    else {
+      layer.moveTo(x + radius, y)
+      layer.arc(x, y, radius, 0, 2 * Math.PI)
     }
-    if (++inPath >= CHUNK) {
-      ctx.fill();
-      ctx.beginPath();
-      inPath = 0;
+    if (++inPath === CHUNK) {
+      layer.fill()
+      layer.beginPath()
+      inPath = 0
     }
   }
-  if (inPath > 0) ctx.fill();
+  layer.fill()
+  ctx.globalAlpha = alpha
+  ctx.drawImage(layer.canvas, 0, 0, width, height)
+  ctx.globalAlpha = 1
 }
 
-function render() {
-  if (!ctx) return;
-  const colors = themeColors();
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
+function draw() {
+  if (!ctx || !canvas.value) return
+  const style = getComputedStyle(canvas.value)
+  const token = (name: string) => style.getPropertyValue(name).trim()
+  ctx.clearRect(0, 0, width, height)
+  ctx.lineWidth = 1
+  ctx.strokeStyle = token('--border')
+  ctx.fillStyle = token('--muted')
+  ctx.font = `12px ${token('--font-body')}`
 
-  // keep the dedupe grid matched to the canvas size
-  const gw = Math.max(1, Math.ceil(cssW));
-  const gh = Math.max(1, Math.ceil(cssH));
-  if (gw !== gridW || gh !== gridH) {
-    gridW = gw;
-    gridH = gh;
-    grid = new Int32Array(gw * gh);
-    stamp = 0;
+  ctx.textAlign = 'right'
+  ctx.textBaseline = 'middle'
+  for (const hour of hourTicks(top, top + 24 / factorY)) {
+    const y = Math.round(yOf(hour)) + 0.5
+    line(M.left, y, width - M.right, y)
+    ctx.fillText(hourLabel(hour), M.left - 8, y)
   }
 
-  // axes
-  ctx.strokeStyle = colors.grid;
-  ctx.fillStyle = colors.label;
-  ctx.lineWidth = 1;
-  ctx.font = "11px system-ui, sans-serif";
-
-  // y-axis (hours)
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  for (const t of buildYTicks()) {
-    if (t.y < M_TOP - 1 || t.y > cssH - M_BOTTOM + 1) continue;
-    ctx.beginPath();
-    ctx.moveTo(M_LEFT, t.y);
-    ctx.lineTo(cssW - M_RIGHT, t.y);
-    ctx.globalAlpha = 0.45;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.fillText(t.label, M_LEFT - 6, t.y);
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'top'
+  const { step, ticks } = dateTicks(timeAt(M.left), timeAt(width - M.right))
+  // Every step has its line, but only those with room for it have a label.
+  let end = -Infinity
+  for (const time of ticks) {
+    const x = Math.round(xOf(time)) + 0.5
+    if (x < M.left - 1) continue
+    line(x, M.top, x, height - M.bottom)
+    const label = dateLabel(time, step)
+    const half = ctx.measureText(label).width / 2
+    if (x - half < end + 12 || x + half > width - 2) continue
+    ctx.fillText(label, x, height - M.bottom + 8)
+    end = x + half
   }
 
-  // x-axis (dates)
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  const baseY = cssH - M_BOTTOM;
-  // every tick gets its gridline, but a label is only drawn when it clears the
-  // previous one by 8px — on narrow plots the dates would otherwise overlap
-  let lastLabelRight = -Infinity;
-  for (const t of buildXTicks()) {
-    if (t.x < M_LEFT - 1 || t.x > cssW - M_RIGHT + 1) continue;
-    ctx.beginPath();
-    ctx.moveTo(t.x, M_TOP);
-    ctx.lineTo(t.x, baseY);
-    ctx.globalAlpha = 0.22;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    const half = ctx.measureText(t.label).width / 2;
-    if (t.x - half >= lastLabelRight + 8) {
-      ctx.fillText(t.label, t.x, baseY + 4);
-      lastLabelRight = t.x + half;
-    }
+  const visible: [number, number] = [
+    indexAt(timeAt(M.left - PICK_PX)),
+    indexAt(timeAt(width - M.right + PICK_PX)),
+  ]
+  const accent = token('--accent')
+  if (!marked) return drawDots(visible, null, { color: accent, radius: RADIUS, alpha: 0.62 })
+  drawDots(visible, 0, { color: token('--muted'), radius: RADIUS, alpha: 0.28 })
+  drawDots(visible, 1, { color: accent, radius: RADIUS * 1.7, alpha: 0.95 })
+}
+
+function line(x1: number, y1: number, x2: number, y2: number) {
+  ctx!.beginPath()
+  ctx!.moveTo(x1, y1)
+  ctx!.lineTo(x2, y2)
+  ctx!.stroke()
+}
+
+function resize() {
+  const node = canvas.value
+  if (!node || !box.value?.clientWidth) return
+  const wasFitted = scaleX === fitScale
+  ;[width, height] = [box.value.clientWidth, box.value.clientHeight]
+  const ratio = window.devicePixelRatio || 1
+  layer ??= document.createElement('canvas').getContext('2d')
+  for (const context of [ctx, layer]) {
+    if (!context) continue
+    context.canvas.width = Math.round(width * ratio)
+    context.canvas.height = Math.round(height * ratio)
+    context.setTransform(ratio, 0, 0, ratio, 0, 0)
   }
+  drawn = new Int32Array(width * height)
+  pass = 0
+  // Untouched it shows everything in the new size too.
+  if (wasFitted) fitDates()
+  keepDay()
+  tooltip.value = null
+  draw()
+}
 
-  // visible index range (with slack for the dot radius)
-  const slackMs = 8 / pxPerMs;
-  const i0 = lowerBound(pxToTs(M_LEFT - 3) - slackMs);
-  const i1 = lowerBound(pxToTs(cssW - M_RIGHT + 3) + slackMs);
-  const r = 2.6;
+/* ---- Mouse and fingers ------------------------------------------------------------------ */
 
-  // when highlighting: draw non-matches first (dim), matches on top (bright)
-  if (matchMask) {
-    // Highlighted dots are the subject — draw them as circles unless the
-    // *matching* dots alone exceed the threshold (the dim backdrop still
-    // takes the cheap square path on its own count).
-    let visibleMatches = 0;
-    for (let i = i0; i < i1; i++) if (matchMask[i]) visibleMatches++;
-
-    ctx.fillStyle = colors.dim;
-    drawPass(i0, i1, 0, r);
-    ctx.fillStyle = colors.series;
-    ctx.globalAlpha = 0.95;
-    drawPass(i0, i1, 1, r * 1.7, visibleMatches);
-    ctx.globalAlpha = 1;
-  } else {
-    ctx.fillStyle = colors.series;
-    ctx.globalAlpha = 0.62;
-    drawPass(i0, i1, -1, r);
-    ctx.globalAlpha = 1;
+/** The nearest play, if there is one within reach. */
+function playAt(x: number, y: number): number | null {
+  const { t: times } = props.points
+  let best: number | null = null
+  let nearest = PICK_PX ** 2
+  for (let i = indexAt(timeAt(x - PICK_PX)); i < indexAt(timeAt(x + PICK_PX)); i++) {
+    const distance = (xOf(times[i]!) - x) ** 2 + (yOf(hours[i]!) - y) ** 2
+    if (distance >= nearest) continue
+    nearest = distance
+    best = i
   }
+  return best
 }
 
-function findNearest(mx: number, my: number): number {
-  const pickR = 8;
-  const hourScale = pxPerHour();
-  // only consider points within pickR horizontally of the pointer
-  const i0 = lowerBound(pxToTs(mx - pickR));
-  const i1 = lowerBound(pxToTs(mx + pickR));
-  let best = -1;
-  let bestD = pickR * pickR;
-  for (let i = i0; i < i1; i++) {
-    const x = M_LEFT + (tsArr[i]! - viewT0) * pxPerMs;
-    const y = M_TOP + (hourArr[i]! - viewH0) * hourScale;
-    const dx = x - mx;
-    const dy = y - my;
-    const d = dx * dx + dy * dy;
-    if (d < bestD) {
-      bestD = d;
-      best = i;
-    }
+function showPlay({ x, y }: Point) {
+  const index = playAt(x, y)
+  tooltip.value = index === null ? null : { x, y, index }
+}
+
+interface Point {
+  x: number
+  y: number
+}
+const pointers = new Map<number, Point>()
+const isDragging = ref(false)
+
+const at = (e: MouseEvent): Point => {
+  const rect = canvas.value!.getBoundingClientRect()
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+}
+
+function down(e: PointerEvent) {
+  if (e.button !== 0) return
+  // The first one: a press that ended outside of the window may still be there.
+  if (e.isPrimary) pointers.clear()
+  pointers.set(e.pointerId, at(e))
+  canvas.value!.setPointerCapture(e.pointerId)
+  // There is no hovering with a finger.
+  if (e.pointerType !== 'mouse' && pointers.size === 1) showPlay(at(e))
+}
+
+/** How far two fingers moved apart in one direction. Close together a pixel would be a big jump. */
+const spread = (before: number, now: number) =>
+  Math.abs(before) < 40 ? 1 : Math.abs(now) / Math.abs(before)
+
+function move(e: PointerEvent) {
+  const now = at(e)
+  const before = pointers.get(e.pointerId)
+  if (!before || !e.buttons) {
+    pointers.delete(e.pointerId)
+    isDragging.value = false
+    if (e.pointerType === 'mouse') showPlay(now)
+    return
   }
-  return best;
+  // A finger never lies quite still.
+  if (!isDragging.value && Math.hypot(now.x - before.x, now.y - before.y) < 3) return
+  isDragging.value = true
+  pointers.set(e.pointerId, now)
+  const other = [...pointers].find(([id]) => id !== e.pointerId)?.[1]
+  if (other) {
+    const byX = spread(before.x - other.x, now.x - other.x)
+    const byY = spread(before.y - other.y, now.y - other.y)
+    zoomAt(other.x, other.y, byX, byY)
+  } else moveBy(now.x - before.x, now.y - before.y)
+  moved()
 }
 
-/** Show the nearest play (if any) at the pointer position. */
-function showTooltipAt(mx: number, my: number) {
-  const i = findNearest(mx, my);
-  if (i >= 0) {
-    const when = new Date(tsArr[i]!).toLocaleString();
-    const playlistLine = playlistRaw[i] ? `\nfrom ${playlistRaw[i]}` : "";
-    tooltip.value = {
-      x: mx,
-      y: my,
-      text: `${when}\n${artistRaw[i]} — ${trackRaw[i]}${playlistLine}`,
-      flip: mx > cssW - 180,
-    };
-  } else {
-    tooltip.value = null;
+function up(e: PointerEvent) {
+  pointers.delete(e.pointerId)
+  if (!pointers.size) isDragging.value = false
+}
+
+/** A lifted finger leaves too, but what it showed should stay. */
+function leave(e: PointerEvent) {
+  if (e.pointerType === 'mouse') tooltip.value = null
+}
+
+function wheel(e: WheelEvent) {
+  e.preventDefault()
+  const { x, y } = at(e)
+  // Shift turns the wheel sideways in some browsers, and Firefox counts in lines.
+  const factor = Math.exp(-(e.deltaY || e.deltaX) * (e.deltaMode ? 0.05 : 0.0015))
+  if (e.shiftKey) zoomAt(x, y, 1, factor)
+  else zoomAt(x, y, factor, 1)
+  moved()
+}
+
+/* ---- Tooltip --------------------------------------------------------------------------- */
+
+const play = computed(() => {
+  if (!tooltip.value) return null
+  const { index } = tooltip.value
+  const { t: times, track, artist, playlist } = props.points
+  return {
+    when: `${formatDate(toDay(new Date(times[index]!)))}, ${formatClock(times[index]!)}`,
+    track: track[index],
+    artist: artist[index],
+    from: playlist[index] ? t('cloud.from', { name: playlist[index]! }) : null,
   }
-}
+})
+const tooltipEl = ref<HTMLElement | null>(null)
+const tooltipSize = shallowRef({ width: 0, height: 0 })
+watch(
+  play,
+  () => {
+    const node = tooltipEl.value
+    if (node) tooltipSize.value = { width: node.offsetWidth, height: node.offsetHeight }
+  },
+  { flush: 'post' },
+)
+/** Beside the pointer, on the side with room. */
+const tooltipPlace = computed(() => {
+  if (!tooltip.value) return {}
+  const { x, y } = tooltip.value
+  const size = tooltipSize.value
+  const left = x + 14 + size.width > width - 8 ? Math.max(8, x - 14 - size.width) : x + 14
+  const upper = y + 14 + size.height > height - 8 ? Math.max(8, y - 14 - size.height) : y + 14
+  return { left: `${left}px`, top: `${upper}px` }
+})
 
-// Pointer events (not mouse events) so a finger drag pans on touch screens too;
-// the canvas has `touch-action: pan-y pinch-zoom`, so vertical swipes still
-// scroll the page while horizontal drags pan the cloud.
-function onPointerMove(e: PointerEvent) {
-  const rect = canvas.value!.getBoundingClientRect();
-  const mx = e.clientX - rect.left;
-  const my = e.clientY - rect.top;
+/* ---- Start and changes -------------------------------------------------------------------- */
 
-  if (dragging) {
-    const dx = mx - lastDragX;
-    const dy = my - lastDragY;
-    viewT0 -= dx / pxPerMs;
-    viewH0 = clampViewH0(viewH0 - dy / pxPerHour());
-    lastDragX = mx;
-    lastDragY = my;
-    tooltip.value = null;
-    scheduleRender();
-    return;
-  }
-
-  if (e.pointerType === "touch") return; // no hover on touch: a tap shows the tooltip instead
-  showTooltipAt(mx, my);
-}
-
-function onPointerDown(e: PointerEvent) {
-  if (e.button !== 0) return;
-  const rect = canvas.value!.getBoundingClientRect();
-  dragging = true;
-  lastDragX = e.clientX - rect.left;
-  lastDragY = e.clientY - rect.top;
-  // a tap on touch screens shows the nearest play (hover doesn't exist there)
-  if (e.pointerType === "touch") showTooltipAt(lastDragX, lastDragY);
-  else tooltip.value = null;
-}
-function onPointerUp() {
-  dragging = false;
-}
-function onPointerLeave(e: PointerEvent) {
-  dragging = false;
-  if (e.pointerType !== "touch") tooltip.value = null;
-}
-
-function onWheel(e: WheelEvent) {
-  e.preventDefault();
-  const rect = canvas.value!.getBoundingClientRect();
-  const mx = e.clientX - rect.left;
-  const my = e.clientY - rect.top;
-  const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
-  const factor = Math.exp(-delta * 0.0015);
-
-  if (e.shiftKey) {
-    // vertical zoom, anchored at the hour under the pointer
-    const hourUnder = pxToHour(my);
-    yFactor = Math.min(Y_MAX_FACTOR, Math.max(1, yFactor * factor));
-    viewH0 = clampViewH0(hourUnder - (my - M_TOP) / pxPerHour());
-  } else {
-    // horizontal zoom, anchored at the date under the pointer
-    const tUnder = pxToTs(mx);
-    pxPerMs = Math.min(fitPxPerMs * X_MAX_FACTOR, Math.max(fitPxPerMs * 0.5, pxPerMs * factor));
-    viewT0 = tUnder - (mx - M_LEFT) / pxPerMs;
-  }
-  syncSliders();
-  tooltip.value = null;
-  scheduleRender();
-}
-
-function resetView() {
-  yFactor = 1;
-  viewH0 = 0;
-  fitView();
-  syncSliders();
-  scheduleRender();
-}
-
-defineExpose({ resetView });
-
+let observer: ResizeObserver | null = null
 onMounted(() => {
-  const c = canvas.value;
-  if (!c) return;
-  ctx = c.getContext("2d");
-  rebuildBuffers();
-  resizeCanvas();
-  fitView();
-  render();
-
-  ro = new ResizeObserver(() => {
-    const hadFit = didFit;
-    resizeCanvas();
-    if (!hadFit) fitView();
-    viewH0 = clampViewH0(viewH0);
-    scheduleRender();
-  });
-  if (container.value) ro.observe(container.value);
-
-  c.addEventListener("pointermove", onPointerMove);
-  c.addEventListener("pointerdown", onPointerDown);
-  window.addEventListener("pointerup", onPointerUp);
-  window.addEventListener("pointercancel", onPointerUp);
-  c.addEventListener("pointerleave", onPointerLeave);
-  c.addEventListener("wheel", onWheel, { passive: false });
-});
-
+  ctx = canvas.value!.getContext('2d')
+  canvas.value!.addEventListener('wheel', wheel, { passive: false })
+  readPlays()
+  observer = new ResizeObserver(resize)
+  observer.observe(box.value!)
+  resize()
+  fit()
+})
 onBeforeUnmount(() => {
-  ro?.disconnect();
-  const c = canvas.value;
-  if (c) {
-    c.removeEventListener("pointermove", onPointerMove);
-    c.removeEventListener("pointerdown", onPointerDown);
-    c.removeEventListener("pointerleave", onPointerLeave);
-    c.removeEventListener("wheel", onWheel);
-  }
-  window.removeEventListener("pointerup", onPointerUp);
-  window.removeEventListener("pointercancel", onPointerUp);
-  if (rafId) cancelAnimationFrame(rafId);
-});
-
+  observer?.disconnect()
+  cancelAnimationFrame(frame)
+})
 watch(
   () => props.points,
   () => {
-    rebuildBuffers();
-    didFit = false;
-    resizeCanvas();
-    fitView();
-    // Paint synchronously: resizeCanvas() just cleared the canvas, and new
-    // data deserves an immediate frame rather than waiting on the next rAF.
-    render();
-  }
-);
+    readPlays()
+    fit()
+  },
+)
 watch(
-  () => props.highlight,
+  () => props.mark,
   () => {
-    recomputeMask();
-    scheduleRender();
-  }
-);
-watch(theme, scheduleRender);
+    readMark()
+    schedule()
+  },
+)
+// After <html> has the new theme, accent or language.
+watch(() => [settings.effectiveTheme, settings.accent, settings.language], schedule, {
+  flush: 'post',
+})
 </script>
 
 <template>
-  <div class="cloud-container" ref="container">
-    <canvas ref="canvas" class="cloud-canvas"></canvas>
-
-    <div class="zoom-controls" @mousedown.stop>
-      <label class="zoom-row" title="Horizontal zoom (dates) — also mouse wheel">
-        <span class="zoom-icon" aria-hidden="true">↔</span>
-        <input
-          v-model.number="xZoomSlider"
-          type="range"
-          min="0"
-          max="100"
-          step="0.5"
-          aria-label="Horizontal zoom"
-        />
-      </label>
-      <label class="zoom-row" title="Vertical zoom (time of day) — also Shift + mouse wheel">
-        <span class="zoom-icon" aria-hidden="true">↕</span>
-        <input
-          v-model.number="yZoomSlider"
-          type="range"
-          min="0"
-          max="100"
-          step="0.5"
-          aria-label="Vertical zoom"
-        />
-      </label>
+  <div ref="box" class="cloud">
+    <canvas
+      ref="canvas"
+      :class="{ 'is-dragging': isDragging }"
+      role="img"
+      :aria-label="t('cloud.hint')"
+      @pointerdown="down"
+      @pointermove="move"
+      @pointerup="up"
+      @pointercancel="up"
+      @pointerleave="leave"
+    ></canvas>
+    <div v-if="play" ref="tooltipEl" class="tooltip" :style="tooltipPlace">
+      <span class="xsmall">{{ play.when }}</span>
+      <strong>{{ play.track }}</strong>
+      <span>{{ play.artist }}</span>
+      <span v-if="play.from" class="xsmall">{{ play.from }}</span>
     </div>
-
-    <div
-      v-if="tooltip"
-      class="cloud-tooltip"
-      :style="{
-        left: tooltip.x + (tooltip.flip ? -12 : 12) + 'px',
-        top: tooltip.y + 12 + 'px',
-        transform: tooltip.flip ? 'translateX(-100%)' : 'none',
-      }"
-    >{{ tooltip.text }}</div>
   </div>
 </template>
 
 <style scoped>
-.cloud-container {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  min-height: 340px;
-  background-color: var(--bg-page);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
+.cloud {
+  position: absolute;
+  inset: 0;
 }
-.cloud-canvas {
+
+canvas {
   display: block;
   width: 100%;
   height: 100%;
   cursor: grab;
-  /* horizontal finger drags pan the cloud; vertical swipes keep scrolling the page */
-  touch-action: pan-y pinch-zoom;
+  /* The page does not scroll here, every finger moves the cloud. */
+  touch-action: none;
+  user-select: none;
 }
-.cloud-canvas:active {
+
+canvas.is-dragging {
   cursor: grabbing;
 }
 
-.zoom-controls {
+.tooltip {
   position: absolute;
-  top: 10px;
-  right: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  max-width: min(280px, calc(100% - 16px));
   padding: 8px 10px;
-  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: var(--shadow-card);
-  z-index: 2;
-}
-.zoom-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.zoom-icon {
-  font-size: 12px;
-  color: var(--text-2);
-  width: 14px;
-  text-align: center;
-}
-.zoom-controls input[type="range"] {
-  width: 130px;
-  height: 4px;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.cloud-tooltip {
-  position: absolute;
+  border-radius: var(--radius-xs);
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
   pointer-events: none;
-  background: var(--tooltip-bg);
-  color: var(--tooltip-text);
-  padding: 5px 9px;
-  border-radius: 8px;
-  font-size: 0.75rem;
-  white-space: pre-line;
-  max-width: 260px;
-  z-index: 2;
-}
-
-/* phone ≤ 640px: smaller zoom panel so it covers less of the plot (breakpoints: 640 phone, 900 narrow, 1024 tablet) */
-@media (max-width: 640px) {
-  .zoom-controls {
-    top: 8px;
-    right: 8px;
-    padding: 6px 8px;
-    gap: 4px;
-  }
-  .zoom-controls input[type="range"] {
-    width: 90px;
-  }
-  .cloud-tooltip {
-    max-width: min(260px, calc(100% - 24px));
-  }
 }
 </style>

@@ -1,0 +1,248 @@
+/*
+ * Design tokens: with accent.css the ONLY file in src/ with theme colours. Components use `var(--…)` only. Colours
+ * that are data (a book cover) live with the data.
+ *
+ * Near-black ground, one accent, hairline borders. Dark is the default: `:root` and
+ * `[data-theme='dark']`; light uses the same names under `[data-theme='light']`. The attribute sits
+ * on <html> (src/stores/settings.ts).
+ *
+ * All apps share every value here. The standard accent of the app is in accent.css.
+ * src/styles/tokens.spec.ts checks the text contrast.
+ */
+
+:root {
+  /* Fonts (self-hosted via @fontsource-variable, imported in main.ts). */
+  --font-body: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Space Grotesk Variable', 'Space Grotesk', var(--font-body);
+
+  /* Type scale */
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-base: 15px;
+  /* Form fields: iOS zooms into anything smaller than 16 px. */
+  --fs-input: 16px;
+  --fs-lg: 17px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --fs-3xl: 28px;
+
+  /* Spacing scale (4 px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  /* Page side padding: 16, 24, 32 and 40 px (base.css). */
+  --gutter: 16px;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-sheet: 20px;
+  --radius-fab: 18px;
+  --radius-pill: 999px;
+
+  /* Sizes */
+  --touch: 44px;
+  --chip-h: 38px;
+  --fab-size: 56px;
+  --header-h: 60px;
+  --sidebar-width: 232px;
+  /* One-pager: header and page share this centred column; 2000 px from 3000 px on (base.css). */
+  --content-max: 1440px;
+  /* A page that is one table. */
+  --table-max: 2320px;
+  /* Settings and short forms. */
+  --narrow-max: 808px;
+  /* Rows with a name on the left and a value on the right; search fields. */
+  --row-max: 720px;
+
+  /* Layers */
+  --z-header: 30;
+  --z-fab: 40;
+  --z-drawer: 90;
+  --z-sheet: 100;
+  --z-toast: 120;
+  --z-popover: 200;
+
+  /* On pictures and colour fields, the same in both themes. */
+  --viewer-bg: #050506;
+  --viewer-shade: rgba(5, 5, 6, 0.66);
+  --glass-bg: rgba(10, 10, 11, 0.6);
+  --glass-text: #f7f7f8;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* ---------------------------------------------------------------------------
+ * Dark theme (default)
+ * ------------------------------------------------------------------------- */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #0a0a0b;
+  --surface: #141416;
+  --surface-2: #1c1c1f;
+  --raised: #26262a;
+  /* Hairline borders (cards). */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --divider: rgba(255, 255, 255, 0.06);
+  /* Ring around a colour dot, so black shows on dark and white on light. */
+  --dot-ring: rgba(255, 255, 255, 0.34);
+  /* Ground under the pointer: see-through, so it shows on the page and in a box. */
+  --hover: rgba(255, 255, 255, 0.08);
+
+  --text: #f7f7f8;
+  --text-2: #d4d4d9;
+  --muted: #9a9aa3;
+  --placeholder: #7c7c86;
+
+  --accent-hover: color-mix(in oklab, var(--accent) 82%, white);
+  --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
+  --link-hover: var(--accent-hover);
+  --focus-ring: var(--accent);
+
+  /*
+   * Fixed meaning, independent of the accent, always with an icon or a word. The plain name is a
+   * fill, `-ink` is text, `-soft` a tinted ground.
+   */
+  --danger: #d8304f;
+  --danger-soft: color-mix(in oklab, var(--danger) 20%, transparent);
+  --danger-ink: #ff7d97;
+  --on-danger: #ffffff;
+  --warning: #f2b544;
+  --warning-soft: color-mix(in oklab, var(--warning) 16%, transparent);
+  --warning-ink: #f2b544;
+  --on-warning: #1a1300;
+  --success: #2f9e68;
+  --success-soft: color-mix(in oklab, var(--success) 20%, transparent);
+  --success-ink: #5fd39a;
+  --on-success: #03160c;
+
+  /*
+   * Several series in one chart, in this order: neighbours stay apart with a colour vision deficiency
+   * too, so never change the order. `rest` is for "Andere". One series uses the accent.
+   */
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #9b582f;
+  --series-9: #984793;
+  --series-10: #5b51dd;
+  --series-11: #c01567;
+  --series-12: #2194b2;
+  --series-13: #377429;
+  --series-14: #2e669c;
+  --series-15: #c853e2;
+  --series-rest: #6b6b75;
+
+  /* Heat map: from nothing to most. */
+  --heat-0: var(--surface-2);
+  --heat-1: color-mix(in oklab, var(--accent) 28%, var(--surface));
+  --heat-2: color-mix(in oklab, var(--accent) 50%, var(--surface));
+  --heat-3: color-mix(in oklab, var(--accent) 74%, var(--surface));
+  --heat-4: var(--accent);
+  /* Lightness and strength of the hues of a heat map with a colour for each row. */
+  --hue-l: 0.72;
+  --hue-c: 0.14;
+
+  /* Track of meters and bars. */
+  --track: rgba(255, 255, 255, 0.1);
+
+  /* Chevron of the icon list in --muted; a picture cannot read a variable. */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239a9aa3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
+  --toast-bg: #26262a;
+  --toast-text: #f7f7f8;
+
+  --overlay: rgba(0, 0, 0, 0.6);
+  --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.5);
+  --shadow-fab: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --shadow-sheet: 0 -8px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------------------------------------------------------------------------
+ * Light theme – same names
+ * ------------------------------------------------------------------------- */
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f3f3f5;
+  --surface: #ffffff;
+  --surface-2: #f0f0f3;
+  --raised: #e6e6ea;
+  --border: rgba(16, 16, 24, 0.1);
+  --border-strong: rgba(16, 16, 24, 0.18);
+  --divider: rgba(16, 16, 24, 0.07);
+  --dot-ring: rgba(16, 16, 24, 0.3);
+  --hover: rgba(16, 16, 24, 0.06);
+
+  --text: #16161a;
+  --text-2: #36363d;
+  --muted: #5e5e68;
+  --placeholder: #7b7b85;
+
+  --accent-hover: color-mix(in oklab, var(--accent) 88%, black);
+  --accent-soft: color-mix(in oklab, var(--accent) 12%, transparent);
+  --link-hover: color-mix(in oklab, var(--accent) 60%, black);
+  --focus-ring: color-mix(in oklab, var(--accent) 80%, black);
+
+  --danger: #b3123a;
+  --danger-soft: color-mix(in oklab, var(--danger) 12%, transparent);
+  --danger-ink: #a30f34;
+  --on-danger: #ffffff;
+  --warning: #9a6200;
+  --warning-soft: color-mix(in oklab, var(--warning) 14%, transparent);
+  --warning-ink: #7f4f00;
+  --on-warning: #ffffff;
+  --success: #147a4b;
+  --success-soft: color-mix(in oklab, var(--success) 12%, transparent);
+  --success-ink: #0f6b41;
+  --on-success: #ffffff;
+
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #7f3e12;
+  --series-9: #7c2c78;
+  --series-10: #9398ee;
+  --series-11: #a65872;
+  --series-12: #51bad9;
+  --series-13: #4aca23;
+  --series-14: #105d9d;
+  --series-15: #ba52d1;
+  --series-rest: #a5a5ae;
+
+  --hue-l: 0.55;
+  --hue-c: 0.14;
+
+  --track: rgba(16, 16, 24, 0.1);
+
+  /* Chevron of the icon list in --muted; a picture cannot read a variable. */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235e5e68' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+
+  --toast-bg: #26262a;
+  --toast-text: #f3f4f6;
+
+  --overlay: rgba(10, 12, 16, 0.45);
+  --shadow-pop: 0 8px 28px rgba(16, 16, 24, 0.18);
+  --shadow-fab: 0 6px 18px rgba(16, 16, 24, 0.25);
+  --shadow-sheet: 0 -8px 32px rgba(16, 16, 24, 0.18);
+}

@@ -1,6 +1,8 @@
 # node
 node_modules
 dist
+# build for the hub's dev tile (scripts/build-hub-dev.sh)
+hub-dev/
 
 # env
 .env

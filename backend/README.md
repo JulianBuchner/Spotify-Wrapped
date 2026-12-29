@@ -40,7 +40,7 @@ npm run dev                 # ts-node-dev with auto-reload, port 3000
 - Estimates the track's start time from the local clock as `now - progress_ms` (not from the API's `timestamp`: that is the last playback state change, not the fetch time, and may not move on a repeat-one loop). Dedupes via an in-memory last-seen map **and** a DB check (same URI within ±60s, at most ±half the track), so process restarts don't double-insert.
 - **Restarts and repeat-one loops** (`src/lib/playRestart.ts`) count as a new play: same URI, progress jumped back, the previous run got past 30 s (half the track for short ones), and the new position is at most the time since the last poll (≥ 10 s) + 5 s, i.e. only reachable by starting from 0 since then. A seek back to the middle of the track stays the same play. A restart seen this way skips the DB check. The finished play is closed at the position it must have reached (last progress + time since the poll − new progress, unless that poll found it paused), so a loop counts as played to the end.
 - `api` rows written before this fix (Nov 2026) took the start from `timestamp - progress_ms`, so their `playedAt` is typically a few seconds (up to ~15 s) early.
-- **Expired login**: once Spotify answers `invalid_grant`, the token is not sent again and the poller stays quiet until `connect` stores a new one. `/api/spotify/status` reports it and the dashboard shows a notice.
+- **Expired login**: once Spotify answers `invalid_grant`, the token is not sent again and the poller stays quiet until `connect` stores a new one. `/api/spotify/status` reports it and the app shows a notice, also in the week before. The end is not in any answer of Spotify, so `connect` stores when the login happened (`SpotifyAccount.authorizedAt`).
 - **Gaps** (`src/lib/missedPlays.ts`): after the first successful poll since boot, or since a break of more than 5 min, the plays that ended after the last recorded one are taken from `GET /me/player/recently-played` and stored with `source = 'recent'`. Spotify keeps only the last 50 plays there and gives their **end** time (`played_at`) without the time listened, so `playedAt` and `durationMs` are estimates: the full track, or the time since the previous play ended if that is shorter. Anything older is only in the data export.
 - **Errors**: every Spotify call goes through `src/lib/spotifyHttp.ts`, which turns an `AxiosError` into a `SpotifyApiError` without the request. Never call Spotify with plain axios: logging its errors writes the client secret and the tokens to the journal.
 - Records the playback **context**: `contextType` + `contextUri` straight from the API, and `playlistName` resolved via `GET /playlists/{id}?fields=name` behind an in-memory cache (24h TTL, 1h for failures). When the Web API answers 403/404 — notably Spotify-owned algorithmic/editorial playlists, which 404 since Spotify's Nov 2024 API change — resolution falls back to the public no-auth **oEmbed** endpoint (`https://open.spotify.com/oembed`). Name resolution failing entirely never blocks the insert — the name just stays `null`, and `npm run backfill:playlist-names` can fill it in later.
@@ -72,12 +72,13 @@ Catalog tables filled by `npm run enrich:catalog` (and kept current by the serve
 
 ## API
 
-All endpoints are `GET`. Most accept a date window — either `?range=today|this_week|previous_week|last_week|last_30_days|ytd|last_year|all_time`, a single `?date=YYYY-MM-DD`, or explicit `?from=&to=` — and (where noted) `?playlist=<contextUri>` to scope to one playlist. `this_week`/`previous_week` are Monday-based calendar weeks (server-local time); `last_week` is a rolling 7 days.
+All endpoints are `GET`, only the settings can be changed. Most accept a date window — either `?range=today|this_week|previous_week|last_week|last_30_days|ytd|last_year|all_time`, a single `?date=YYYY-MM-DD`, or explicit `?from=&to=` — and (where noted) `?playlist=<contextUri>` to scope to one playlist. `this_week`/`previous_week` are Monday-based calendar weeks (server-local time); `last_week` is a rolling 7 days.
 
 | Endpoint | Returns |
 |---|---|
 | `/health`, `/api/plays/count` | liveness, total rows |
-| `/api/spotify/status` | `{ loginExpired, since }`; `since` = when recording stopped, `null` while the login works |
+| `/api/spotify/status` | `{ loginExpired, since, expiresAt }`; `since` = when recording stopped, `null` while the login works; `expiresAt` = 180 days after the login, `null` when that date is unknown |
+| `/api/settings` (also `PATCH`) | accent colour and language of the person (`X-Hub-User`, without the hub everybody is `local`) |
 | `/api/stats/summary` | totals: streams, playtime, distinct tracks/artists/albums, avg/day *(playlist ✓)* |
 | `/api/stats/streams-over-time?granularity=day\|week\|month\|year&metric=streams\|playtime` | time series *(playlist ✓)* |
 | `/api/stats/listening-clock` | plays per hour 0–23 *(playlist ✓)* |
@@ -87,7 +88,7 @@ All endpoints are `GET`. Most accept a date window — either `?range=today|this
 | `/api/stats/duration-distribution?bucketSize=15` | song-length histogram |
 | `/api/top/:entity` (`songs\|artists\|albums\|playlists`) | ranked lists, `?sort=streams\|playtime`, paginated; `?total=0` skips the costly distinct-group count *(playlist ✓ for non-playlist entities)* |
 | `/api/playlists` | distinct playlists seen *within the date window*, for filter dropdowns |
-| `/api/recently-played?limit=&cursor=&q=` + date/playlist filters | plays newest first, one page at a time (`nextCursor` continues below the last row; `total` with the first page) |
+| `/api/recently-played?limit=&cursor=&q=` + date/playlist filters | plays newest first, one page at a time (`nextCursor` continues below the last row; `total` with the first page, `days` with the count of every day on the page) |
 | `/api/forgotten` | high historic plays, silent for 30+ days |
 | `/api/history?q=&limit=&offset=` | paginated raw play log, searchable |
 | `/api/history/points` | columnar per-play feed for the listening cloud and the record (parallel arrays `t/track/artist/playlist/d`, `d` = ms listened) *(playlist ✓)* |
@@ -157,9 +158,10 @@ the API only.
 
 On the home server (M3) the app is reached through the Home-Dashboard hub (port 22110), which
 handles the login and forwards `/Spotify-Wrapped/*` to this server. The hub
-rewrites `/Spotify-Wrapped/api/*` to `/api/*`, so the production frontend is
-built with `VITE_API_BASE_URL="/Spotify-Wrapped"` (`frontend/.env.production`);
-the backend routes stay at `/api/*`.
+rewrites `/Spotify-Wrapped/api/*` to `/api/*`, which is where the frontend
+sends its requests (its build has the base path `/Spotify-Wrapped/`); the
+backend routes stay at `/api/*`. Opened directly on port 3000 the pages load,
+but without data.
 
 The bind address is configurable via `HOST` (default `0.0.0.0`, LAN-wide).
 On the server `.env` sets `HOST=127.0.0.1`: port 3000 is then only reachable

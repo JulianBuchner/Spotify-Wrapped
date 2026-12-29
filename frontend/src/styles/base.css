@@ -1,0 +1,1226 @@
+/*
+ * Base styles, the same in every app: reset, typography, layout helpers and the shared control
+ * classes (buttons, chips, segments, fields, boxes, lists, tables). Colours only through tokens
+ * (tokens.css). Breakpoints 640 / 1024 px.
+ */
+
+/* ---- Reset --------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  /* What a control stands on, and the colour of its field or track there. */
+  --ground: var(--bg);
+  --field: var(--surface);
+
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: var(--fs-base);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure,
+blockquote,
+dl,
+dd {
+  margin: 0;
+}
+
+ul[role='list'],
+ol[role='list'] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+img,
+svg,
+canvas,
+video {
+  display: block;
+  max-width: 100%;
+}
+
+img {
+  height: auto;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+a {
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+
+/*
+ * Link hover colour for plain links only. `.btn` links are excluded so every
+ * button variant keeps its own text colour on hover (as <a> / RouterLink too);
+ * :where() keeps the specificity at 0,1,1 as before.
+ */
+@media (hover: hover) {
+  a:where(:not(.btn)):hover {
+    color: var(--link-hover);
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* ---- Typography ------------------------------------------------------------ */
+
+h1,
+h2,
+h3,
+h4,
+.display {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+h1 {
+  font-size: var(--fs-3xl);
+}
+
+h2 {
+  font-size: var(--fs-lg);
+}
+
+h3 {
+  font-size: var(--fs-md);
+}
+
+/* Numbers: Space Grotesk with tabular figures (tiles, stats, counters). */
+.num {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.text-2 {
+  color: var(--text-2);
+}
+
+.small {
+  font-size: var(--fs-sm);
+}
+
+.xsmall {
+  font-size: var(--fs-xs);
+}
+
+.label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* ---- Layout helpers ----------------------------------------------------------- */
+
+/* Full width beside the sidebar. More width means more columns, not longer rows. */
+.page {
+  width: 100%;
+  margin: 0 auto;
+  /* Room for the round button; the frame sets --page-end where there is none. */
+  padding: var(--space-2) var(--gutter) var(--page-end, calc(var(--fab-size) + 48px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+/* Settings and short forms: centred, title included. */
+.page-narrow {
+  max-width: calc(var(--narrow-max) + 2 * var(--gutter));
+}
+
+/* A page that is one table: centred as soon as the table has its full width. */
+.page-table {
+  max-width: calc(var(--table-max) + 2 * var(--gutter));
+}
+
+/*
+ * One large area, a map or a cloud (AreaView.vue): the page is as high as the window and does not
+ * scroll. On phones the area reaches the edges of the screen.
+ */
+main:has(> .page-fill) {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - var(--sticky-top, 0px));
+}
+
+.page.page-fill {
+  flex: 1;
+  gap: var(--space-4);
+  padding-bottom: 0;
+}
+
+/* One-pager: the same centred column as its header. */
+.page-centred {
+  max-width: var(--content-max);
+  padding-top: var(--space-4);
+  padding-bottom: var(--space-8);
+}
+
+/* Running text. */
+.prose {
+  max-width: 80ch;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.stack-lg {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.row-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Section with a title row. */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.section-head a {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  /* The head keeps the height of its title. */
+  margin: -11px 0;
+  font-size: 14px;
+}
+
+/*
+ * Boxes, for a page with several topics (BoxCard.vue). 1 to 6 columns, a one-pager 1 to 4; `.span-2`
+ * and `.span-all` for content that needs more room (charts, tables). The last row should be full at
+ * every width.
+ */
+.box-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@media (min-width: 720px) {
+  .box-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .box-grid > .span-2 {
+    grid-column: span 2;
+  }
+
+  .box-grid > .span-all {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 1360px) {
+  .box-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  /* Two columns only where there are three, so the last row has no hole. */
+  .box-grid > .span-2-of-3 {
+    grid-column: span 2;
+  }
+}
+
+/* The centred column of a one-pager has no room for four yet. */
+@media (min-width: 2000px) {
+  .page:not(.page-centred) .box-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .page:not(.page-centred) .box-grid > .span-2-of-3 {
+    grid-column: auto;
+  }
+}
+
+/* 4K at a scaling below 150 %, and ultra-wide screens. */
+@media (min-width: 3000px) {
+  .page:not(.page-centred) .box-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .page-centred .box-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .page-centred .box-grid > .span-2-of-3 {
+    grid-column: auto;
+  }
+}
+
+/* Key figures (StatTile.vue): pairs on phones, then as many side by side as fit. */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+@media (min-width: 720px) {
+  .stat-grid {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  }
+}
+
+/* An odd number of pairs: the last one takes the whole row. */
+@media (max-width: 719.98px) {
+  .stat-grid > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Name on the left, value on the right: at most --row-max wide, then the next column, up to three. */
+.pairs {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, max(340px, (100% - 2 * var(--space-7)) / 3.01)), 1fr)
+  );
+  gap: 0 var(--space-7);
+  max-width: calc(2 * var(--row-max) + var(--space-7));
+  overflow: clip;
+}
+
+.pairs > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--touch);
+  padding: 11px 0;
+  /* Lines only between rows: those of the first row lie outside and are clipped. */
+  margin-top: -1px;
+  border-top: 1px solid var(--divider);
+}
+
+.pairs dt {
+  color: var(--muted);
+}
+
+.pairs dd {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Detail page of one entry: picture (`.detail-media`) on the left, data (`.detail-facts`) beside it.
+ * Without a picture there is no gap for it, the data take the whole width.
+ */
+.detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.detail-media {
+  align-self: start;
+  width: 180px;
+}
+
+.detail-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.detail:not(:has(> .detail-media)) .pairs {
+  max-width: calc(3 * var(--row-max) + 2 * var(--space-7));
+}
+
+/* As many columns as boxes. */
+@media (min-width: 3000px) {
+  .detail:not(:has(> .detail-media)) .pairs {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    max-width: none;
+  }
+}
+
+@media (min-width: 640px) {
+  .detail:has(> .detail-media) {
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+
+  .detail-media {
+    width: 100%;
+  }
+}
+
+@media (min-width: 1440px) {
+  .detail:has(> .detail-media) {
+    grid-template-columns: 260px minmax(0, 1fr);
+    gap: var(--space-7);
+  }
+}
+
+/* Room for a note beside the data. */
+@media (min-width: 2000px) {
+  .detail-facts {
+    flex-direction: row;
+    gap: var(--space-8);
+  }
+
+  .detail-facts > .pairs {
+    flex: 2;
+    align-self: start;
+  }
+
+  /* The heading stands on the line of the first row. */
+  .detail-note {
+    flex: 1;
+    margin-top: 12px;
+  }
+}
+
+/* Tiles of a collection: two columns on phones, more as space allows. */
+.tile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5) var(--space-3);
+}
+
+@media (min-width: 640px) {
+  .tile-grid {
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: var(--space-6) var(--space-4);
+  }
+}
+
+/* ---- Boxes ----------------------------------------------------------------- */
+
+.card,
+.sheet {
+  --ground: var(--surface);
+  --field: var(--bg);
+}
+
+.card {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  min-width: 0;
+}
+
+/* ---- Buttons ------------------------------------------------------------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--touch);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+  transition:
+    background-color 0.15s var(--ease),
+    border-color 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+.btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.btn svg {
+  flex: none;
+}
+
+/* Primary = accent */
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+/* Secondary: outlined in the accent. */
+.btn-accent-outline {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Secondary on a surface. */
+.btn-secondary {
+  background: var(--surface-2);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+}
+
+.btn-danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-danger);
+}
+
+.btn-danger-ghost {
+  border-color: transparent;
+  color: var(--danger-ink);
+}
+
+/* 50 px main action. */
+.btn-lg {
+  min-height: 50px;
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-base);
+}
+
+.btn-sm {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  font-size: var(--fs-sm);
+}
+
+.btn-block {
+  width: 100%;
+}
+
+/* 44 × 44 icon button */
+.btn-icon {
+  width: var(--touch);
+  min-width: var(--touch);
+  height: var(--touch);
+  padding: 0;
+  border-color: transparent;
+}
+
+.btn-icon.btn-secondary {
+  background: var(--surface-2);
+}
+
+@media (hover: hover) {
+  .btn:not(:disabled):hover {
+    border-color: var(--muted);
+  }
+
+  .btn-primary:not(:disabled):hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  .btn-accent-outline:not(:disabled):hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+
+  .btn-ghost:not(:disabled):hover,
+  .btn-icon:not(:disabled):hover {
+    background: var(--hover);
+    border-color: transparent;
+  }
+
+  .btn-secondary:not(:disabled):hover {
+    background: var(--raised);
+    border-color: transparent;
+  }
+
+  .btn-danger:not(:disabled):hover {
+    border-color: var(--danger);
+    filter: brightness(1.08);
+  }
+
+  .btn-danger-ghost:not(:disabled):hover {
+    background: var(--danger-soft);
+    border-color: transparent;
+  }
+}
+
+/* ---- Chips ------------------------------------------------------------------- */
+
+/* Selectable chip (pill). Use aria-pressed / aria-checked or .is-selected. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--chip-h);
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.chip[aria-pressed='true'],
+.chip[aria-checked='true'],
+.chip.is-selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+/* "Mehr …": quieter text */
+.chip-more {
+  color: var(--muted);
+}
+
+@media (hover: hover) {
+  .chip:not([aria-pressed='true']):not([aria-checked='true']):not(.is-selected):hover {
+    border-color: var(--muted);
+    background: var(--hover);
+  }
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Static tag: small, not interactive. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+/* Small count badge ("2×"). */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-accent {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* ---- Segmented control -------------------------------------------------------- */
+
+/* Equal columns in a recessed track, wider only for a long word; selected = raised. */
+.segmented {
+  display: grid;
+  grid-auto-columns: minmax(max-content, 1fr);
+  grid-auto-flow: column;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--field);
+}
+
+.segmented > button {
+  min-height: 38px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.segmented > button[aria-checked='true'],
+.segmented > button[aria-pressed='true'],
+.segmented > button[aria-selected='true'] {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .segmented > button:not([aria-checked='true']):not([aria-pressed='true']):hover {
+    color: var(--text);
+  }
+}
+
+/* ---- Forms ---------------------------------------------------------------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.input,
+.select,
+.textarea {
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--field);
+  color: var(--text);
+  font-size: var(--fs-input);
+}
+
+.textarea {
+  min-height: 96px;
+  padding: 10px var(--space-3);
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.select {
+  appearance: none;
+  padding-right: 36px;
+  background-image: var(--select-arrow);
+  background-position: right 12px center;
+  background-size: 18px;
+  background-repeat: no-repeat;
+}
+
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--placeholder);
+}
+
+.input:focus,
+.select:focus,
+.textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.input[aria-invalid='true'],
+.select[aria-invalid='true'],
+.textarea[aria-invalid='true'] {
+  border-color: var(--danger-ink);
+}
+
+.input[aria-invalid='true']:focus-visible,
+.select[aria-invalid='true']:focus-visible,
+.textarea[aria-invalid='true']:focus-visible {
+  box-shadow: 0 0 0 1px var(--danger-ink);
+}
+
+.input:disabled,
+.select:disabled,
+.textarea:disabled {
+  opacity: 0.6;
+}
+
+/*
+ * A form page: fields in two columns from 640 px, `.is-wide` takes both. The buttons stay in reach on a
+ * phone, whatever the length of the form (`noFab: true` in the route).
+ */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.form-fields {
+  display: grid;
+  gap: var(--space-5) var(--space-4);
+}
+
+.form-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+@media (max-width: 639.98px) {
+  .page:has(.form-actions) {
+    --page-end: 0px;
+  }
+
+  .form-actions {
+    position: sticky;
+    bottom: 0;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: var(--space-3) var(--gutter) calc(var(--space-3) + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .form-actions .btn {
+    flex: 1;
+  }
+}
+
+@media (min-width: 640px) {
+  .form-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .form-fields > .is-wide {
+    grid-column: 1 / -1;
+  }
+
+  .form-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* Search field with a leading icon. */
+.search-field {
+  display: flex;
+  max-width: var(--row-max);
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--field);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.search-field:focus-within {
+  border-color: var(--accent);
+}
+
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-input);
+  outline: none;
+  padding: 0;
+  /* With the border as high as the other fields, also in a filter row. */
+  min-height: calc(var(--touch) - 4px);
+}
+
+.search-field input::placeholder {
+  color: var(--placeholder);
+}
+
+.field-error {
+  color: var(--danger-ink);
+  font-size: var(--fs-sm);
+}
+
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch);
+}
+
+.checkbox input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* ---- Lists ---------------------------------------------------------------- */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Row: leading · text · trailing. */
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) 0;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.list-divided > * + * {
+  border-top: 1px solid var(--divider);
+}
+
+.list-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.list-row-title {
+  font-size: var(--fs-md);
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-row-sub {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-row-end {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+a.list-row {
+  border-radius: var(--radius-sm);
+}
+
+@media (hover: hover) {
+  a.list-row:hover {
+    color: var(--accent-ink);
+  }
+}
+
+/* ---- Tables ------------------------------------------------------------------- */
+
+/*
+ * Scrolls sideways in its own area. A soft edge shows that there is more:
+ * the first two layers move with the content and cover the edge at both ends. The text lines up with
+ * what is above it, the padding is room for the ground of a row under the pointer.
+ */
+.table-wrap {
+  margin: 0 calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  background:
+    linear-gradient(to right, var(--ground) 40%, transparent) left / 40px 100% no-repeat local,
+    linear-gradient(to left, var(--ground) 40%, transparent) right / 40px 100% no-repeat local,
+    linear-gradient(to right, var(--border), transparent) left / 12px 100% no-repeat scroll,
+    linear-gradient(to left, var(--border), transparent) right / 12px 100% no-repeat scroll;
+}
+
+/* On the page itself it scrolls to the edge of the screen, not to the side padding. */
+.page > .table-wrap {
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 0 var(--gutter);
+}
+
+.table {
+  width: 100%;
+  /* Not collapsed: a line then belongs to its row and stays whole next to a hovered one. */
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-md);
+}
+
+.table th,
+.table td {
+  height: var(--touch);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--divider);
+  text-align: left;
+  white-space: nowrap;
+}
+
+@media (min-width: 1440px) {
+  .table :is(th, td) {
+    padding-inline: var(--space-3);
+  }
+}
+
+.table :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.table :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.table thead th {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.table .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) {
+  .table tbody tr:hover,
+  .table tbody tr:hover > :is(:first-child, :last-child)::before {
+    background: var(--hover);
+  }
+
+  /* The ground goes on beyond the text at both ends. */
+  .table tbody tr > :is(:first-child, :last-child) {
+    position: relative;
+  }
+
+  .table tbody tr > :is(:first-child, :last-child)::before {
+    content: '';
+    position: absolute;
+    inset: 0 100% 0 calc(-1 * var(--space-3));
+    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  }
+
+  .table tbody tr > :last-child::before {
+    inset: 0 calc(-1 * var(--space-3)) 0 100%;
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  }
+}
+
+/* ---- Skeleton -------------------------------------------------------------- */
+
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-radius: 6px;
+}
+
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--text) 6%, transparent),
+    transparent
+  );
+  animation: skeleton-shimmer 1.4s infinite;
+}
+
+@keyframes skeleton-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after {
+    animation: none;
+  }
+}
+
+/* ---- Breakpoints ------------------------------------------------------------ */
+
+/* Fingers need 44 px. */
+@media (pointer: coarse) {
+  :root {
+    --chip-h: 44px;
+  }
+
+  .btn-sm,
+  .segmented > button {
+    min-height: var(--touch);
+  }
+
+  /* As high as its row. */
+  .table td > a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch);
+    min-height: var(--touch);
+    margin: calc(-1 * var(--space-2)) 0;
+  }
+}
+
+@media (min-width: 640px) {
+  :root {
+    --gutter: 24px;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --gutter: 32px;
+  }
+
+  .page {
+    padding-top: var(--space-5);
+    padding-bottom: var(--space-8);
+  }
+
+  .page.page-fill {
+    padding-bottom: var(--space-6);
+  }
+}
+
+@media (min-width: 1440px) {
+  :root {
+    --gutter: 40px;
+  }
+}
+
+@media (min-width: 3000px) {
+  :root {
+    --content-max: 2000px;
+  }
+}

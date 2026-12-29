@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import {
   buildPlayedAtFilter,
+  localDate,
   playedAtConditions,
   whereClause,
 } from "../lib/dateFilter";
@@ -162,13 +163,6 @@ async function namesForUris(uris: string[]): Promise<Map<string, { trackName: st
     ) WHERE rn = 1`;
   for (const r of rows) out.set(String(r.uri), { trackName: r.trackName, artistName: r.artistName });
   return out;
-}
-
-/** Local calendar date (YYYY-MM-DD, server TZ) of an epoch ms — matches SQLite's date(..., 'localtime'). */
-function localDate(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 const recordRoutes: FastifyPluginAsync = async (app) => {

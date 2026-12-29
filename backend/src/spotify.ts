@@ -27,11 +27,31 @@ const rejectedTokens = new Map<string, string>();
 
 const loginExpired = (account: SpotifyAccount) => rejectedTokens.get(account.id) === account.refreshToken;
 
-/** For the dashboard's notice. `since` = when the last access token ran out, i.e. recording stopped. */
-export async function getLoginStatus(): Promise<{ loginExpired: boolean; since: Date | null }> {
-  const expired = (await prisma.spotifyAccount.findMany()).filter(loginExpired);
-  if (expired.length === 0) return { loginExpired: false, since: null };
-  return { loginExpired: true, since: new Date(Math.min(...expired.map((a) => a.tokenExpiresAt.getTime()))) };
+// https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens: 180 days from the
+// moment the person authorizes the app. Refreshing does not extend it and no answer names the date.
+const LOGIN_LIFETIME_MS = 180 * 86_400_000;
+
+export interface LoginStatus {
+  loginExpired: boolean;
+  /** When the last access token ran out, i.e. recording stopped. */
+  since: Date | null;
+  /** When the login will end; null when nobody knows when it started. */
+  expiresAt: Date | null;
+}
+
+/** For the notice in the app. With several accounts the one that ends first counts. */
+export async function getLoginStatus(): Promise<LoginStatus> {
+  const accounts = await prisma.spotifyAccount.findMany();
+  const earliest = (dates: Date[]) =>
+    dates.length ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null;
+  const expired = accounts.filter(loginExpired);
+  return {
+    loginExpired: expired.length > 0,
+    since: earliest(expired.map((a) => a.tokenExpiresAt)),
+    expiresAt: earliest(
+      accounts.flatMap((a) => (a.authorizedAt ? [new Date(a.authorizedAt.getTime() + LOGIN_LIFETIME_MS)] : []))
+    ),
+  };
 }
 
 /** Throws LoginExpiredError once Spotify has rejected the refresh token (logged the first time only). */

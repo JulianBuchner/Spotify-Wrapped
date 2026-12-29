@@ -1,285 +1,171 @@
 <script setup lang="ts">
-import { ref, shallowRef, onMounted, onBeforeUnmount, watch } from "vue";
-import { getHistoryPoints, isFetching } from "../api";
-import DateRangeFilter from "../components/DateRangeFilter.vue";
-import ListeningCloud from "../components/ListeningCloud.vue";
-import PlaylistFilter from "../components/PlaylistFilter.vue";
-import Skeleton from "../components/Skeleton.vue";
-import { formatNumber } from "../lib/format";
-import { latestGuard } from "../lib/latest";
-import type { DateWindow, PlayPoint } from "../types";
+/** The Listening Cloud fills the window. No list beside it, that would be the page "Zuletzt gehört". */
+import { computed, ref } from 'vue'
+import { query, useData } from '@/api/plays'
+import ListeningCloud from '@/components/ListeningCloud.vue'
+import PlayFilterBar from '@/components/PlayFilterBar.vue'
+import AppIcon from '@/components/ui/AppIcon.vue'
+import AreaView from '@/components/ui/AreaView.vue'
+import BusyArea from '@/components/ui/BusyArea.vue'
+import EmptyState from '@/components/ui/EmptyState.vue'
+import LoadState from '@/components/ui/LoadState.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import SearchField from '@/components/ui/SearchField.vue'
+import { useDebounced } from '@/composables/useDebounced'
+import { useIsTablet } from '@/composables/useMediaQuery'
+import { usePlayFilter } from '@/composables/usePlayFilter'
+import { t } from '@/i18n'
+import { formatNumber } from '@/i18n/format'
+import { streams } from '@/lib/plays'
+import type { HistoryPoints } from '@shared/types'
 
-const window_ = ref<DateWindow>({ range: "this_week", from: "", to: "" });
-const playlist = ref(""); // contextUri; "" = all — note: only new plays carry context
+const filter = usePlayFilter('thisWeek', { mark: '' })
+const history = useData<HistoryPoints>(() => query('/history/points', filter.params.value))
+const total = computed(() => history.data.value?.t.length ?? 0)
 
-// The typed text debounces into `highlight` so the canvas doesn't recompute
-// its match mask and repaint 190k dots on every keystroke.
-const highlightInput = ref("");
-const highlight = ref("");
-let highlightTimer = 0;
-watch(highlightInput, (v) => {
-  window.clearTimeout(highlightTimer);
-  highlightTimer = window.setTimeout(() => {
-    highlight.value = v;
-  }, 150);
-});
-onBeforeUnmount(() => window.clearTimeout(highlightTimer));
+const mark = useDebounced(() => filter.values.mark, 150)
+const marked = ref<number | null>(null)
+const count = computed(() =>
+  marked.value === null
+    ? streams(total.value)
+    : t('cloud.marked', { count: formatNumber(marked.value), total: formatNumber(total.value) }),
+)
 
-// shallowRef: the array is huge and immutable once loaded — deep reactivity
-// would wrap every point in a proxy for no benefit.
-const points = shallowRef<PlayPoint[]>([]);
-const loading = ref(false);
-const errorMsg = ref<string | null>(null);
-
-const cloud = ref<InstanceType<typeof ListeningCloud> | null>(null);
-
-const guard = latestGuard();
-async function load() {
-  const isLatest = guard();
-  loading.value = true;
-  errorMsg.value = null;
-  try {
-    const res = await getHistoryPoints(window_.value, playlist.value);
-    if (!isLatest()) return;
-    // columnar payload -> point objects (hour in local time, like before)
-    const { t, track, artist, playlist: pl } = res.data;
-    const n = t.length;
-    const pts: PlayPoint[] = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const ts = t[i]!;
-      const d = new Date(ts);
-      const hour = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
-      pts[i] = { ts, hour, artist: artist[i]!, track: track[i]!, playlist: pl[i] ?? null };
-    }
-    points.value = pts;
-  } catch (e) {
-    if (isLatest()) {
-      errorMsg.value = e instanceof Error ? e.message : "Failed to load points.";
-      points.value = [];
-    }
-  } finally {
-    if (isLatest()) loading.value = false;
-  }
-}
-
-onMounted(load);
-watch([window_, playlist], load, { deep: true });
+const isTablet = useIsTablet()
+const cloud = ref<InstanceType<typeof ListeningCloud> | null>(null)
+const zoomX = ref(0)
+const zoomY = ref(0)
 </script>
 
 <template>
-  <div class="cloud-page">
-    <div class="cloud-toolbar">
-      <div class="toolbar-left">
-        <DateRangeFilter v-model="window_" :busy="isFetching" />
-        <PlaylistFilter v-model="playlist" :window="window_" />
-      </div>
-      <div class="toolbar-right">
-        <input
-          v-model="highlightInput"
-          class="input highlight-input"
-          type="search"
-          placeholder="Highlight artist or track…"
-          aria-label="Highlight artist or track"
-        />
-        <button type="button" class="btn" :disabled="!points.length" @click="cloud?.resetView()">
-          Reset view
+  <div class="page page-fill">
+    <!-- On a phone the cloud needs the room, and the axes say the same. -->
+    <PageHeader :title="t('nav.cloud')" :subtitle="isTablet ? t('cloud.hint') : undefined" />
+    <PlayFilterBar :filter="filter">
+      <SearchField
+        v-model="filter.values.mark"
+        :label="t('cloud.mark')"
+        :placeholder="t('cloud.mark')"
+      />
+    </PlayFilterBar>
+
+    <LoadState
+      :ready="history.ready.value"
+      :error="history.error.value"
+      :empty="!total"
+      @retry="history.load()"
+    >
+      <template #loading><div class="skeleton waiting"></div></template>
+      <template #empty>
+        <EmptyState icon="bubbles" :title="t('filter.noHits')" :text="t('streams.none')">
+          <button type="button" class="btn btn-primary" @click="filter.period.value = 'all'">
+            {{ t('period.all') }}
+          </button>
+        </EmptyState>
+      </template>
+
+      <!-- Above the area and not on it, where it would hide the newest nights. -->
+      <div class="tools">
+        <span class="count muted small tabular" role="status">{{ count }}</span>
+        <label :title="t('cloud.zoomDate')">
+          <AppIcon name="arrows-x" :size="18" />
+          <input
+            v-model.number="zoomX"
+            type="range"
+            max="100"
+            step="0.5"
+            :aria-label="t('cloud.zoomDate')"
+          />
+        </label>
+        <label :title="t('cloud.zoomTime')">
+          <AppIcon name="arrows-y" :size="18" />
+          <input
+            v-model.number="zoomY"
+            type="range"
+            max="100"
+            step="0.5"
+            :aria-label="t('cloud.zoomTime')"
+          />
+        </label>
+        <button
+          type="button"
+          class="btn btn-icon btn-ghost"
+          :aria-label="t('area.fit')"
+          :title="t('area.fit')"
+          @click="cloud?.fit()"
+        >
+          <AppIcon name="fit" />
         </button>
       </div>
-    </div>
-
-    <section
-      class="card cloud-card"
-      :class="{ dimmed: loading && points.length > 0 }"
-      :aria-busy="loading || undefined"
-    >
-      <span v-if="loading && points.length" class="loading-bar" aria-hidden="true" />
-      <header class="cloud-header">
-        <div>
-          <h3 class="cloud-title">Listening cloud</h3>
-          <p class="cloud-subtitle">
-            <span class="hint-long">
-              Each dot is one play — x is the date, y the time of day. Drag to pan, scroll to zoom,
-              hover for details.
-            </span>
-            <span class="hint-short">One dot per play: x date, y time of day. Drag to pan, tap for details.</span>
-          </p>
-        </div>
-        <div class="header-right">
-          <span v-if="loading && points.length" class="loading-chip" role="status">Loading…</span>
-          <span v-if="points.length" class="count-chip">
-            {{ formatNumber(points.length) }} plays
-          </span>
-        </div>
-      </header>
-
-      <p v-if="errorMsg" class="cloud-error">{{ errorMsg }}</p>
-      <p v-else-if="!loading && points.length === 0" class="cloud-empty">No plays in this range.</p>
-
-      <div v-else-if="loading && points.length === 0" class="cloud-plot cloud-plot-loading">
-        <Skeleton kind="block" />
-        <p class="cloud-loading-text" role="status">Loading plays…</p>
-      </div>
-
-      <div v-else class="cloud-plot">
-        <ListeningCloud ref="cloud" :points="points" :highlight="highlight" />
-      </div>
-    </section>
+      <AreaView :area-label="t('nav.cloud')">
+        <BusyArea class="fills" :busy="history.busy.value">
+          <ListeningCloud
+            ref="cloud"
+            v-model:zoom-x="zoomX"
+            v-model:zoom-y="zoomY"
+            :points="history.data.value!"
+            :mark="mark"
+            @marked="marked = $event"
+          />
+        </BusyArea>
+      </AreaView>
+    </LoadState>
   </div>
 </template>
 
 <style scoped>
-.cloud-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+.waiting {
+  flex: 1;
+  min-height: 320px;
+  border-radius: var(--radius-lg);
+}
+
+.fills {
   height: 100%;
 }
 
-.cloud-toolbar {
+.tools {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-4);
+  margin: calc(-1 * var(--space-3)) 0;
 }
-.toolbar-left {
+
+.count {
+  flex: 1 1 100%;
+}
+
+.tools label {
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.highlight-input {
-  width: 260px;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--touch);
+  color: var(--muted);
 }
 
-.cloud-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  padding: 16px 18px;
-  gap: 12px;
-  transition: opacity 0.2s;
-}
-.dimmed {
-  opacity: 0.55;
-}
-
-.cloud-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-.cloud-title {
-  font-size: 14px;
-  font-weight: 600;
-}
-.cloud-subtitle {
-  margin: 2px 0 0;
-  font-size: 12px;
-  color: var(--text-3);
-}
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-.count-chip {
-  flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-2);
-  background: var(--bg-surface-2);
-  border: 1px solid var(--border);
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-variant-numeric: tabular-nums;
-}
-
-.cloud-plot {
-  height: calc(100vh - 280px);
-  height: calc(100svh - 280px); /* small viewport height: ignores the mobile browser chrome */
-  min-height: 380px;
-}
-.hint-short {
-  display: none;
-}
-
-.cloud-plot-loading {
-  position: relative;
-}
-.cloud-loading-text {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
+.tools input {
+  flex: 1;
+  min-width: 0;
+  height: var(--touch);
   margin: 0;
-  font-size: 13px;
-  color: var(--text-3);
+  accent-color: var(--accent);
+  cursor: pointer;
 }
 
-.cloud-error {
-  margin: 8px 0;
-  font-size: 13px;
-  color: var(--danger);
-}
-.cloud-empty {
-  margin: 8px 0;
-  font-size: 13px;
-  color: var(--text-3);
+.tools .btn {
+  margin-right: calc(-1 * var(--space-3));
 }
 
-/* narrow ≤ 900px: toolbar halves stack (breakpoints: 640 phone, 900 narrow, 1024 tablet) */
-@media (max-width: 900px) {
-  .cloud-plot {
-    height: calc(100svh - 340px);
-    min-height: 340px;
+@media (min-width: 640px) {
+  .count {
+    flex: 1;
   }
-}
 
-/* phone ≤ 640px: search + Reset share one full-width row, shorter hint, taller plot floor */
-@media (max-width: 640px) {
-  .cloud-page {
-    gap: 12px;
-  }
-  .cloud-toolbar,
-  .toolbar-left {
-    gap: 10px;
-  }
-  .toolbar-left,
-  .toolbar-right {
-    width: 100%;
-  }
-  .toolbar-right {
-    flex-wrap: wrap;
-  }
-  .highlight-input {
-    flex: 1 1 160px;
-    width: auto;
-    min-width: 0;
-  }
-  .cloud-card {
-    padding: 12px;
-    gap: 10px;
-  }
-  .cloud-header > div:first-child {
-    min-width: 0; /* the hint wraps; the plays chip keeps its place on the title row */
-  }
-  .hint-long {
-    display: none;
-  }
-  .hint-short {
-    display: inline;
-  }
-  .cloud-plot {
-    height: calc(100svh - 400px);
-    min-height: 320px;
+  .tools label {
+    flex: 0 0 200px;
   }
 }
 </style>

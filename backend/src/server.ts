@@ -28,6 +28,7 @@ import recordRoutes from "./routes/record";
 import historyRoutes from "./routes/history";
 import detailRoutes from "./routes/detail";
 import genresRoutes from "./routes/genres";
+import settingsRoutes from "./routes/settings";
 
 dotenv.config();
 
@@ -164,6 +165,7 @@ async function main() {
   await app.register(genresRoutes);
   await app.register(historyRoutes);
   await app.register(detailRoutes);
+  await app.register(settingsRoutes);
 
   // Serve the built frontend (LAN hosting on the Pi) under the same prefix
   // as the Vite base path. Works from both src/ (ts-node-dev) and dist/
@@ -198,7 +200,7 @@ async function main() {
     return { count };
   });
 
-  // Drives the "login expired" notice; no Spotify call, no secrets.
+  // Drives the notice that the login ends soon or has ended; no Spotify call, no secrets.
   app.get("/api/spotify/status", getLoginStatus);
 
   app.get("/api/stats/artist", async (request, reply) => {

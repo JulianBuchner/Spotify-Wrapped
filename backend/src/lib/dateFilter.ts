@@ -108,6 +108,13 @@ export function buildPlayedAtFilter(query: Record<string, unknown>): DateFilter 
   return { filter, from, to };
 }
 
+/** Local calendar date (YYYY-MM-DD, server TZ) of an epoch ms — matches SQLite's date(..., 'localtime'). */
+export function localDate(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 /** Raw-SQL conditions for the playedAt window (mirrors the /api/stats/artist pattern). */
 export function playedAtConditions(from?: Date, to?: Date): Prisma.Sql[] {
   const conditions: Prisma.Sql[] = [];

@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import {
   buildPlayedAtFilter,
+  localDate,
   playedAtConditions,
   whereClause,
 } from "../lib/dateFilter";
@@ -22,6 +23,28 @@ const LATEST_PLAYLIST_NAME = Prisma.sql`(
   WHERE p2."contextUri" = "Play"."contextUri" AND p2."playlistName" IS NOT NULL
   ORDER BY p2."playedAt" DESC LIMIT 1
 )`;
+
+/**
+ * How many plays match on each day of these rows (newest first), as { "YYYY-MM-DD": count }. Whole
+ * days: the first one may have begun on the page before, the last one may go on with the next.
+ */
+async function playsPerDay(where: Prisma.PlayWhereInput, rows: Array<{ playedAt: Date }>) {
+  const days: Record<string, number> = {};
+  if (!rows.length) return days;
+  const from = new Date(rows[rows.length - 1].playedAt);
+  from.setHours(0, 0, 0, 0);
+  const to = new Date(rows[0].playedAt);
+  to.setHours(23, 59, 59, 999);
+  const plays = await prisma.play.findMany({
+    where: { AND: [where, { playedAt: { gte: from, lte: to } }] },
+    select: { playedAt: true },
+  });
+  for (const { playedAt } of plays) {
+    const day = localDate(playedAt.getTime());
+    days[day] = (days[day] ?? 0) + 1;
+  }
+  return days;
+}
 
 /** Paging cursor of /api/recently-played: "<playedAt ISO>~<id>" of the last row sent. */
 function encodeRecentCursor(row: { playedAt: Date; id: string }): string {
@@ -198,7 +221,8 @@ const overviewRoutes: FastifyPluginAsync = async (app) => {
   // Pages by (playedAt, id) instead of an offset: stays fast deep in the
   // history (index on playedAt) and doesn't shift when new plays arrive.
   // The id breaks ties, a few plays share their playedAt. `total` (all rows
-  // matching the filters) only comes with the first page.
+  // matching the filters) only comes with the first page, `days` has the count of
+  // every day on the page (all its matching plays, not only those sent).
   app.get("/api/recently-played", async (request, reply) => {
     const query = request.query as Record<string, unknown>;
     const limit = parseLimit(query, 20, 200);
@@ -254,7 +278,8 @@ const overviewRoutes: FastifyPluginAsync = async (app) => {
     const data = rows.slice(0, limit);
     const last = data[data.length - 1];
     const nextCursor = rows.length > limit && last ? encodeRecentCursor(last) : null;
-    return total === undefined ? { data, nextCursor } : { data, nextCursor, total };
+    const days = await playsPerDay(where, data);
+    return { data, nextCursor, days, ...(total === undefined ? {} : { total }) };
   });
 
   // "Forgotten": high historic plays, but nothing inside the current window.
