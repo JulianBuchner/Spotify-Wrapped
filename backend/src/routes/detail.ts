@@ -29,7 +29,7 @@ const detailRoutes: FastifyPluginAsync = async (app) => {
                MIN("playedAt") AS firstPlayedAt, MAX("playedAt") AS lastPlayedAt
         FROM "Play" ${where}`,
       prisma.$queryRaw<Array<any>>`
-        SELECT strftime('%Y-%m', "playedAt") AS bucket, COUNT(*) AS streams
+        SELECT strftime('%Y-%m', "playedAt", 'localtime') AS bucket, COUNT(*) AS streams
         FROM "Play" ${where} GROUP BY bucket ORDER BY bucket`,
     ]);
 

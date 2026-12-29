@@ -189,7 +189,7 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
   });
 
   // Top N artists in the window, one series each over time, plus "other".
-  // Buckets mirror /api/stats/streams-over-time (same strftime formats, UTC).
+  // Buckets mirror /api/stats/streams-over-time (same strftime formats, local time).
   app.get("/api/record/streams-by-artist", async (request, reply) => {
     const query = request.query as Record<string, unknown>;
     const { from, to, error } = buildPlayedAtFilter(query);
@@ -213,7 +213,7 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
     // Everything outside the top N is folded into '' (= "other") inside SQL so
     // the result stays at most (#buckets × (N + 1)) rows.
     const rows = await prisma.$queryRaw<Array<any>>`
-      SELECT strftime(${fmt}, "playedAt") AS bucket,
+      SELECT strftime(${fmt}, "playedAt", 'localtime') AS bucket,
              CASE WHEN "artistName" IN (${Prisma.join(artists)}) THEN "artistName" ELSE '' END AS artistName,
              ${metric} AS value
       FROM "Play" ${where}

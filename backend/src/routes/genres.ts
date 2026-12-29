@@ -102,7 +102,7 @@ const genresRoutes: FastifyPluginAsync = async (app) => {
   // Time series per group (by=group, one group per play — its primary artist's) or
   // per raw Spotify genre (by=genre, a play counts once for EVERY genre of its primary
   // artist, so the sums exceed the number of plays). `values[row][bucket]`, dense,
-  // buckets ascending (UTC, same strftime formats as stats/record). `unmapped` per
+  // buckets ascending (local time, same strftime formats as stats/record). `unmapped` per
   // bucket = plays whose artist has no group (by=group) / no genres (by=genre), in
   // the metric's unit.
   app.get("/api/genres/over-time", async (request, reply) => {
@@ -122,7 +122,7 @@ const genresRoutes: FastifyPluginAsync = async (app) => {
 
     if (by === "group") {
       const rows = await prisma.$queryRaw<Array<any>>`
-        SELECT strftime(${fmt}, p."playedAt") AS bucket, a."group" AS key, ${metric} AS value
+        SELECT strftime(${fmt}, p."playedAt", 'localtime') AS bucket, a."group" AS key, ${metric} AS value
         FROM "Play" p ${JOIN_CATALOG} ${where}
         GROUP BY 1, 2`;
       const totals = new Map<string, number>();
@@ -153,7 +153,7 @@ const genresRoutes: FastifyPluginAsync = async (app) => {
     // rows — and only those are exploded with json_each, instead of one json_each call per
     // play. Top N genres by total first, so the bucketed query stays at N × buckets rows.
     const playsByArtist = (bucketed: boolean) => Prisma.sql`
-      SELECT ${bucketed ? Prisma.sql`strftime(${fmt}, p."playedAt") AS bucket,` : Prisma.empty}
+      SELECT ${bucketed ? Prisma.sql`strftime(${fmt}, p."playedAt", 'localtime') AS bucket,` : Prisma.empty}
              t."primaryArtistId" AS aid, ${metric} AS value
       FROM "Play" p JOIN "Track" t ON t."spotifyId" = p."spotifyId"
       ${whereClause([...conditions, Prisma.sql`t."primaryArtistId" IS NOT NULL`])}
@@ -177,7 +177,7 @@ const genresRoutes: FastifyPluginAsync = async (app) => {
             GROUP BY pa.bucket, g.value` // NOT "GROUP BY key": json_each has its own key column (the index)
         : Promise.resolve([] as any[]),
       prisma.$queryRaw<Array<any>>`
-        SELECT strftime(${fmt}, p."playedAt") AS bucket, ${metric} AS value
+        SELECT strftime(${fmt}, p."playedAt", 'localtime') AS bucket, ${metric} AS value
         FROM "Play" p ${JOIN_CATALOG}
         ${whereClause([...conditions, Prisma.sql`(a."spotifyId" IS NULL OR json_array_length(a."genres") = 0)`])}
         GROUP BY bucket`,

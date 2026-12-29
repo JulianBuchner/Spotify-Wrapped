@@ -108,7 +108,7 @@ const statsRoutes: FastifyPluginAsync = async (app) => {
       query.metric === "playtime" ? Prisma.sql`SUM("durationMs")` : Prisma.sql`COUNT(*)`;
 
     const rows = await prisma.$queryRaw<Array<any>>`
-      SELECT strftime(${fmt}, "playedAt") AS bucket, ${metricExpr} AS value
+      SELECT strftime(${fmt}, "playedAt", 'localtime') AS bucket, ${metricExpr} AS value
       FROM "Play" ${where} GROUP BY bucket ORDER BY bucket`;
     return { data: rows.map((r) => ({ bucket: r.bucket, value: num(r.value) })) };
   });
@@ -130,7 +130,7 @@ const statsRoutes: FastifyPluginAsync = async (app) => {
     const innerWhere = whereClause(pl ? [pl] : []);
 
     const rows = await prisma.$queryRaw<Array<any>>`
-      SELECT strftime(${fmt}, firstPlay) AS bucket, COUNT(*) AS newCount
+      SELECT strftime(${fmt}, firstPlay, 'localtime') AS bucket, COUNT(*) AS newCount
       FROM (SELECT "spotifyUri", MIN("playedAt") AS firstPlay FROM "Play" ${innerWhere} GROUP BY "spotifyUri")
       ${outerWhere}
       GROUP BY bucket ORDER BY bucket`;
@@ -162,7 +162,7 @@ const statsRoutes: FastifyPluginAsync = async (app) => {
     const innerWhere = whereClause(pl ? [pl] : []);
 
     const rows = await prisma.$queryRaw<Array<any>>`
-      SELECT strftime(${fmt}, p."playedAt") AS bucket,
+      SELECT strftime(${fmt}, p."playedAt", 'localtime') AS bucket,
              COUNT(*) AS total,
              SUM(CASE WHEN p."playedAt" = f.fp THEN 1 ELSE 0 END) AS newStreams
       FROM "Play" p

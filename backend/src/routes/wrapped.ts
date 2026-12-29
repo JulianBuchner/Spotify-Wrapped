@@ -17,11 +17,11 @@ const wrappedRoutes: FastifyPluginAsync = async (app) => {
 
     const rows = await prisma.$queryRaw<Array<any>>`
       SELECT month, artistName, streams FROM (
-        SELECT strftime('%Y-%m', "playedAt") AS month,
+        SELECT strftime('%Y-%m', "playedAt", 'localtime') AS month,
                "artistName" AS artistName,
                COUNT(*) AS streams,
                ROW_NUMBER() OVER (
-                 PARTITION BY strftime('%Y-%m', "playedAt")
+                 PARTITION BY strftime('%Y-%m', "playedAt", 'localtime')
                  ORDER BY COUNT(*) DESC, "artistName" ASC
                ) AS rn
         FROM "Play" ${where}
@@ -46,7 +46,7 @@ const wrappedRoutes: FastifyPluginAsync = async (app) => {
     const rows = await prisma.$queryRaw<Array<any>>`
       SELECT albumName, artistName, MIN(day) AS firstObsessionDay FROM (
         SELECT "albumName" AS albumName, "artistName" AS artistName,
-               strftime('%Y-%m-%d', "playedAt") AS day, COUNT(*) AS c
+               strftime('%Y-%m-%d', "playedAt", 'localtime') AS day, COUNT(*) AS c
         FROM "Play" ${where}
         GROUP BY "albumName", day
         HAVING c >= 2

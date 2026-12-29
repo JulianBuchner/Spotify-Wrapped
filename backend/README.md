@@ -74,6 +74,8 @@ Catalog tables filled by `npm run enrich:catalog` (and kept current by the serve
 
 All endpoints are `GET`, only the settings can be changed. Most accept a date window — either `?range=today|this_week|previous_week|last_week|last_30_days|ytd|last_year|all_time`, a single `?date=YYYY-MM-DD`, or explicit `?from=&to=` — and (where noted) `?playlist=<contextUri>` to scope to one playlist. `this_week`/`previous_week` are Monday-based calendar weeks (server-local time); `last_week` is a rolling 7 days.
 
+Plays are stored as moments in UTC. Every hour, day, week, month and year in an answer is server-local time (`strftime(…, 'localtime')`), also for plays heard in another time zone.
+
 | Endpoint | Returns |
 |---|---|
 | `/health`, `/api/plays/count` | liveness, total rows |
@@ -104,7 +106,7 @@ All endpoints are `GET`, only the settings can be changed. Most accept a date wi
 | `/api/record/explore-obsess?metric=playtime|streams` | per year: share on artists first heard that year vs. on the year's top-10 artists *(playlist ✓)* |
 | `/api/record/wear-out?maxPlay=30&minPlays=8` | skip rate (< 30 s listened) by nth play of a song; plays are numbered over the whole history, thin trailing steps (< 20 plays) are pooled into the last one *(playlist ✓)* |
 | `/api/genres/summary` | catalog health + coverage: artists/tracks counts, `coverage { ms, mappedMs, share, plays, playsWithoutTrack }` for the window, `lastFetchedAt`, top-20 `unmappedGenres` and `unmappedArtists` (with their genres) by listened time *(playlist ✓)* |
-| `/api/genres/over-time?level=group|broad&granularity=day\|week\|month\|year&by=group\|genre&top=30&metric=streams\|playtime` | time series per genre group (`by=group`, one group per play = its primary artist's, all groups as rows sorted by total) or per raw Spotify genre (`by=genre`, a play counts once for **every** genre of its primary artist, so the sums exceed the play count; top 1–100 genres as rows). `values[row][bucket]` dense, buckets ascending (UTC); `unmapped[bucket]` = plays without a group / without genres, in the metric's unit *(playlist ✓)* |
+| `/api/genres/over-time?level=group|broad&granularity=day\|week\|month\|year&by=group\|genre&top=30&metric=streams\|playtime` | time series per genre group (`by=group`, one group per play = its primary artist's, all groups as rows sorted by total) or per raw Spotify genre (`by=genre`, a play counts once for **every** genre of its primary artist, so the sums exceed the play count; top 1–100 genres as rows). `values[row][bucket]` dense, buckets ascending; `unmapped[bucket]` = plays without a group / without genres, in the metric's unit *(playlist ✓)* |
 | `/api/genres/eras?level=group|broad&metric=streams\|playtime` | per calendar year (local): `total` of **mapped** listening, `shares { [groupKey]: 0..1 }` of it, `unmapped`; `groups` with totals; `eras` = runs of consecutive full years (≥ 10 % of the busiest year) with the same dominant group, with `peakYear`/`peakShare` *(playlist ✓)* |
 | `/api/genres/artists?level=group|broad&group=<key>\|genre=<name>&limit=10&metric=streams\|playtime` | top artists (catalog names) of one group or one raw genre in the window, with their genres — for tooltips; 400 without `group`/`genre` *(playlist ✓)* |
 | `/api/genres/groups` | the rule table (`key`, `label`, `parent`, `match` regex source) plus the `broad` parent list (stable colour order) with artists per group (global) and `ms`/`streams` in the window, the overrides count, and the same for `unmapped` *(playlist ✓)* |
