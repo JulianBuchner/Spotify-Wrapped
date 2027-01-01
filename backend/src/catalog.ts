@@ -29,6 +29,8 @@ export const pendingTrackIds = new Set<string>();
 const BATCH = 50;
 const PACE_MS = 150;
 const REFRESH_AFTER_DAYS = 90;
+/** How often server.ts looks up the tracks the poller queued. */
+export const ENRICH_INTERVAL_MS = 10 * 60_000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

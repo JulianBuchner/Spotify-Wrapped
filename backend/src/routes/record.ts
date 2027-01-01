@@ -27,7 +27,7 @@ const GRANULARITY_FORMAT: Record<string, string> = {
 };
 
 /** Spotify's own rule: anything shorter than 30s counts as a skip. */
-const SKIP_MS = 30_000;
+export const SKIP_MS = 30_000;
 
 function pickGranularity(query: Record<string, unknown>, def = "month"): string {
   const g = typeof query.granularity === "string" ? query.granularity : def;
@@ -81,8 +81,10 @@ function rawScopedWhere(
   return { sql: conds.length ? `WHERE ${conds.join(" AND ")}` : "", params };
 }
 
-const SESSION_GAP_MS = 20 * 60_000;
-const EARWORM_WINDOW_MS = 7 * 86_400_000;
+export const SESSION_GAP_MS = 20 * 60_000;
+export const EARWORM_WINDOW_MS = 7 * 86_400_000;
+/** Only songs with this many plays overall take part in "how songs wear out". */
+export const WEAR_OUT_MIN_PLAYS = 8;
 
 /**
  * Longest session + worst earworm from one raw scan of the window, ascending
@@ -435,7 +437,7 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
     const { from, to, error } = buildPlayedAtFilter(query);
     if (error) return reply.status(400).send({ error });
     const maxPlay = parseInt_(query.maxPlay, 30, 2, 200);
-    const minPlays = parseInt_(query.minPlays, 8, 1, 1000);
+    const minPlays = parseInt_(query.minPlays, WEAR_OUT_MIN_PLAYS, 1, 1000);
     const MIN_STEP_PLAYS = 20;
 
     const conditions = scopedConditions(query, from, to);

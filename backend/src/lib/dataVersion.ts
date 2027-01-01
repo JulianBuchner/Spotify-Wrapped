@@ -20,6 +20,9 @@ import { prisma } from "../db";
 // CACHE_MAX_AGE_MS.
 // ---------------------------------------------------------------------------
 
+/** How long an answer is served again: for the expensive windows (see server.ts) the long one. */
+export const CACHE_TTL_MS = 60_000;
+export const CACHE_LONG_TTL_MS = 15 * 60_000;
 /** Safety cap for an entry kept alive by an unchanged data version. */
 export const CACHE_MAX_AGE_MS = 6 * 60 * 60_000;
 /** Prewarm runs refresh an entry this long before it would reach the cap. */

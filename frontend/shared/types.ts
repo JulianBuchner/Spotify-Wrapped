@@ -182,5 +182,47 @@ export interface SpotifyStatus {
   expiresAt: string | null
 }
 
+/** The rules the backend works with and the state of the recording, for the page "So funktioniert's". */
+export interface AppInfo {
+  /** Names in `...Ms` are milliseconds, in `...Days` days, shares 0 to 1. */
+  rules: {
+    pollMs: number
+    restartAfterMs: number
+    fullPlaySlackMs: number
+    gapAfterMs: number
+    recentLimit: number
+    loginDays: number
+    skipMs: number
+    sessionGapMs: number
+    earwormDays: number
+    forgottenDays: number
+    wearOutMinPlays: number
+    fullYearShare: number
+    genreGroups: number
+    broadGroups: number
+    artistOverrides: number
+    enrichMs: number
+    cacheMs: number
+    longCacheMs: number
+    pointsCacheMs: number
+    /** `YYYY-MM-DD` */
+    startTimesSince: string
+  }
+  status: {
+    recording: boolean
+    /** Null = no answer from Spotify since the start of the server. */
+    lastPollAt: string | null
+    lastPlay: { playedAt: string; trackName: string; artistName: string } | null
+    /** Plays of the last gap and the day they were filled in. */
+    recovered: { day: string; plays: number } | null
+    login: SpotifyStatus
+  }
+  /** A source without plays is missing. */
+  sources: Partial<
+    Record<'import' | 'api' | 'recent', { plays: number; first: string; last: string }>
+  >
+  playlistsSince: string | null
+}
+
 /** What a chart counts. */
 export type Measure = 'playtime' | 'streams'

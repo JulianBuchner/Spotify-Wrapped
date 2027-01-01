@@ -27,7 +27,7 @@ const GRANULARITY_FORMAT: Record<string, string> = {
 };
 
 /** Years with less than this share of the busiest year's total are "partial" and form no era. */
-const FULL_YEAR_SHARE = 0.1;
+export const FULL_YEAR_SHARE = 0.1;
 
 function pickGranularity(query: Record<string, unknown>, def = "month"): string {
   const g = typeof query.granularity === "string" ? query.granularity : def;

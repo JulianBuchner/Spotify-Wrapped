@@ -1,7 +1,7 @@
 import { prisma } from "./db";
 import { pendingTrackIds } from "./catalog";
 import { bumpDataVersion } from "./lib/dataVersion";
-import { missedPlays, type LastRecordedPlay } from "./lib/missedPlays";
+import { FULL_PLAY_SLACK_MS, missedPlays, type LastRecordedPlay } from "./lib/missedPlays";
 import { reachedBeforeRestartMs, startedOver } from "./lib/playRestart";
 import {
   ensureAccessToken,
@@ -12,6 +12,9 @@ import {
   type PlayedTrack,
   type PlayingContext,
 } from "./spotify";
+
+/** How often server.ts calls pollAllUsersOnce(). The .env is loaded by then (./spotify). */
+export const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_SECONDS ?? "15") * 1000;
 
 // In-memory dedupe so we don't hit the DB every 15s for the same track. `playId` is the row
 // the current play is written to, so its listened time can grow with every poll.
@@ -31,15 +34,15 @@ const lastSeenByAccount = new Map<
   }
 >();
 
-// A play whose last seen progress got this close to the end of the track counts as played to the
-// end: the last poll before the next track lands up to one poll interval short.
-const FULL_PLAY_SLACK_MS = 20_000;
-
 // Gap recovery: when polling works again after a longer break (or for the first time since boot),
 // the plays missed meanwhile are taken from Spotify's "recently played" list.
-const GAP_AFTER_MS = 5 * 60_000;
+export const GAP_AFTER_MS = 5 * 60_000;
 const MAX_RECOVERY_TRIES = 10;
 const lastPollOkByAccount = new Map<string, number>();
+/** Last answer from Spotify, playing or not; null = none since boot. With several accounts the oldest. */
+export function lastPollAt(): Date | null {
+  return lastPollOkByAccount.size ? new Date(Math.min(...lastPollOkByAccount.values())) : null;
+}
 const openGaps = new Map<string, { last: LastRecordedPlay; endMs: number; tries: number }>();
 
 // Playlist-name cache so we don't call /playlists/{id} on every insert.

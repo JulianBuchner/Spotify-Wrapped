@@ -47,6 +47,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: 'settings.title' },
       },
       {
+        path: 'einstellungen/info',
+        component: () => import('@/views/InfoView.vue'),
+        meta: { title: 'info.title', back: '/einstellungen' },
+      },
+      { path: 'info', redirect: '/einstellungen/info' },
+      {
         path: ':pathMatch(.*)*',
         component: () => import('@/views/NotFoundView.vue'),
         meta: { title: 'notFound.title', back: '/' },

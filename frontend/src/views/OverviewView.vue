@@ -2,7 +2,7 @@
 /** Overview: key figures and a box for each topic. */
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { api } from '@/api/client'
-import { query, useData } from '@/api/plays'
+import { query, REFRESH_MS, useData } from '@/api/plays'
 import BarChart from '@/components/charts/BarChart.vue'
 import LineChart from '@/components/charts/LineChart.vue'
 import DataBox from '@/components/DataBox.vue'
@@ -113,7 +113,7 @@ const recentState = {
 }
 const timer = setInterval(() => {
   if (!document.hidden) void recent.run()
-}, 60_000)
+}, REFRESH_MS)
 onBeforeUnmount(() => clearInterval(timer))
 
 const forgotten = useData<ForgottenTrack[]>(() => query('/forgotten', { limit: 12 }))

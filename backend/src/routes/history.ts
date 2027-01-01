@@ -29,7 +29,7 @@ import {
 // version is unchanged (lib/dataVersion.ts), same as the response cache.
 // ---------------------------------------------------------------------------
 
-const POINTS_TTL_MS = 300_000;
+export const POINTS_TTL_MS = 300_000;
 const POINTS_MAX_ENTRIES = 12; // ~12MB json + ~2.5MB gz each: ≈180MB worst case, fine on the M3's 16GB
 const pointsCache = new Map<string, { json: string; gz: Buffer } & CacheStamp>();
 const pointsValid = (key: string, entry: CacheStamp, now = Date.now()) =>

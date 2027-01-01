@@ -7,13 +7,15 @@ import fs from "fs";
 import { randomBytes } from "crypto";
 import dotenv from "dotenv";
 import { Prisma } from "@prisma/client";
-import { pollAllUsersOnce } from "./poller";
-import { runEnrichment } from "./catalog";
+import { pollAllUsersOnce, POLL_INTERVAL_MS } from "./poller";
+import { ENRICH_INTERVAL_MS, runEnrichment } from "./catalog";
 import { getLoginStatus } from "./spotify";
 import { prisma, applySqlitePragmas } from "./db";
 import { buildPlayedAtFilter } from "./lib/dateFilter";
 import {
   ALL_TIME_RANGE,
+  CACHE_LONG_TTL_MS,
+  CACHE_TTL_MS,
   cacheEntryValid,
   dataVersion,
   prewarmReason,
@@ -29,6 +31,7 @@ import historyRoutes from "./routes/history";
 import detailRoutes from "./routes/detail";
 import genresRoutes from "./routes/genres";
 import settingsRoutes from "./routes/settings";
+import infoRoutes from "./routes/info";
 
 dotenv.config();
 
@@ -36,8 +39,6 @@ const PORT = Number(process.env.PORT ?? "3000");
 // Bind address. "0.0.0.0" = reachable LAN-wide; set HOST=127.0.0.1 behind the
 // Home-Dashboard hub so :3000 is only reachable from the Pi itself.
 const HOST = process.env.HOST ?? "0.0.0.0";
-const POLL_MIN = Number(process.env.POLL_INTERVAL_MINUTES ?? "30");
-const POLL_SECONDS = Number(process.env.POLL_INTERVAL_SECONDS ?? "15");
 const CORS_ORIGIN = process.env.CORS_ORIGIN ?? "*";
 
 // buildPlayedAtFilter now lives in ./lib/dateFilter
@@ -68,8 +69,6 @@ async function main() {
   // hooks run in registration order, and the cache needs the uncompressed
   // JSON string (compression then still applies to cache hits and misses).
   // ---------------------------------------------------------------------
-  const CACHE_TTL_MS = 60_000;
-  const CACHE_LONG_TTL_MS = 15 * 60_000;
   const CACHE_MAX_ENTRIES = 200;
   // history/points manages its own cache (pre-gzipped payloads) in its route
   const CACHEABLE = /^\/api\/(stats\/|top\/|playlists|forgotten|wrapped\/|record\/|genres\/)/;
@@ -166,6 +165,7 @@ async function main() {
   await app.register(historyRoutes);
   await app.register(detailRoutes);
   await app.register(settingsRoutes);
+  await app.register(infoRoutes);
 
   // Serve the built frontend (LAN hosting on the Pi) under the same prefix
   // as the Vite base path. Works from both src/ (ts-node-dev) and dist/
@@ -287,13 +287,12 @@ async function main() {
   // poll on interval
   setInterval(() => {
     pollAllUsersOnce().catch((err) => app.log.error(err));
-  }, POLL_SECONDS * 1000);
+  }, POLL_INTERVAL_MS);
 
   // Genre catalog (Track/Artist tables): a full catch-up run 60 s after boot — cheap
   // when nothing is missing — then every 10 min only the ids the poller queued.
   // runEnrichment never throws.
   const ENRICH_BOOT_DELAY_MS = 60_000;
-  const ENRICH_INTERVAL_MS = 10 * 60_000;
   setTimeout(() => void runEnrichment("full"), ENRICH_BOOT_DELAY_MS);
   setInterval(() => void runEnrichment("pending"), ENRICH_INTERVAL_MS);
 

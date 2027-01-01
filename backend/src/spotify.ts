@@ -29,7 +29,7 @@ const loginExpired = (account: SpotifyAccount) => rejectedTokens.get(account.id)
 
 // https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens: 180 days from the
 // moment the person authorizes the app. Refreshing does not extend it and no answer names the date.
-const LOGIN_LIFETIME_MS = 180 * 86_400_000;
+export const LOGIN_LIFETIME_MS = 180 * 86_400_000;
 
 export interface LoginStatus {
   loginExpired: boolean;
@@ -165,11 +165,14 @@ function parseContext(raw: any): PlayingContext | null {
   return { type: raw.type, href: typeof raw.href === "string" ? raw.href : null, uri: raw.uri };
 }
 
-/** The last 50 plays (Spotify's maximum), in no guaranteed order. */
+/** Spotify's maximum: it keeps no more plays than these. */
+export const RECENT_LIMIT = 50;
+
+/** The last plays, in no guaranteed order. */
 export async function fetchRecentlyPlayed(accessToken: string): Promise<RecentlyPlayedItem[]> {
   const res = await spotifyHttp.get("https://api.spotify.com/v1/me/player/recently-played", {
     headers: { Authorization: `Bearer ${accessToken}` },
-    params: { limit: 50 },
+    params: { limit: RECENT_LIMIT },
     timeout: 15_000,
   });
   return ((res.data?.items ?? []) as any[])

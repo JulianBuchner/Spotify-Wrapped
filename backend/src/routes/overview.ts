@@ -18,6 +18,9 @@ import {
 import { JOIN_CATALOG, MAIN_ARTIST } from "../lib/mainArtist";
 import { anyArtistCondition, artistsOfTracks, furtherArtists } from "../lib/trackArtists";
 
+/** "Forgotten" starts after this many days without a play. */
+export const FORGOTTEN_DAYS = 30;
+
 /** Latest recorded name for the grouped playlist (playlists get renamed). */
 const LATEST_PLAYLIST_NAME = Prisma.sql`(
   SELECT p2."playlistName" FROM "Play" p2
@@ -293,7 +296,7 @@ const overviewRoutes: FastifyPluginAsync = async (app) => {
     const query = request.query as Record<string, unknown>;
     const { from, error } = buildPlayedAtFilter(query);
     if (error) return reply.status(400).send({ error });
-    const boundary = from ?? new Date(Date.now() - 30 * 86_400_000);
+    const boundary = from ?? new Date(Date.now() - FORGOTTEN_DAYS * 86_400_000);
     const limit = parseLimit(query, 20, 100);
 
     const rows = await prisma.$queryRaw<Array<any>>`

@@ -18,9 +18,12 @@ export function query(path: string, params: Params = {}): string {
   return text ? `${path}?${text}` : path
 }
 
-const KEEP_MS = 60_000
+/** How often a page that shows new plays looks for them. */
+export const REFRESH_MS = 60_000
+
+export const KEEP_MS = 60_000
 /** Megabytes for the whole history. */
-const KEEP_POINTS_MS = 300_000
+export const KEEP_POINTS_MS = 300_000
 const kept = new Map<string, { at: number; answer: Promise<unknown> }>()
 
 function get<T>(path: string): Promise<T> {

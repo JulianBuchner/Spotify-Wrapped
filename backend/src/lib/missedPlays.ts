@@ -6,8 +6,11 @@
 
 /** Shortest listen Spotify lists: anything ending sooner after the last recorded play is that play. */
 const MIN_LISTED_MS = 30_000;
-/** A play this close to the track's end counts as complete (same slack as the poller). */
-const FULL_PLAY_SLACK_MS = 20_000;
+/**
+ * A play whose last seen progress got this close to the end of the track counts as played to the end:
+ * the last poll before the next track lands up to one poll interval short. Also for the poller.
+ */
+export const FULL_PLAY_SLACK_MS = 20_000;
 
 export interface RecentPlay {
   uri: string;

@@ -2,7 +2,7 @@
 /** Every play, newest first, in groups by day. More of them load while scrolling. */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, errorMessage } from '@/api/client'
-import { query } from '@/api/plays'
+import { query, REFRESH_MS } from '@/api/plays'
 import FirstArtistChip from '@/components/FirstArtistChip.vue'
 import PlayFilterBar from '@/components/PlayFilterBar.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
@@ -21,8 +21,7 @@ import { streams } from '@/lib/plays'
 import type { Play, PlayPage } from '@shared/types'
 
 const PAGE = 50
-/** New plays appear on top once a minute, but only there, so that nothing moves while reading. */
-const REFRESH_MS = 60_000
+/** New plays (every REFRESH_MS) appear on top, but only there, so that nothing moves while reading. */
 const AT_TOP_PX = 300
 /** The next page loads before the end is in sight. */
 const REACH_PX = 800

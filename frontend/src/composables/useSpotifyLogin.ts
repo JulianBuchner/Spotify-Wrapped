@@ -10,7 +10,7 @@ import { useUiStore, type Notice } from '@/stores/ui'
 import type { SpotifyStatus } from '@shared/types'
 
 const DAY_MS = 86_400_000
-const WARN_DAYS = 7
+export const WARN_DAYS = 7
 /** A tab that stays open notices the new login. */
 const CHECK_MS = 10 * 60_000
 

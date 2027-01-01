@@ -80,6 +80,7 @@ Plays are stored as moments in UTC. Every hour, day, week, month and year in an 
 |---|---|
 | `/health`, `/api/plays/count` | liveness, total rows |
 | `/api/spotify/status` | `{ loginExpired, since, expiresAt }`; `since` = when recording stopped, `null` while the login works; `expiresAt` = 180 days after the login, `null` when that date is unknown |
+| `/api/info` | the page _So funktioniert's_: `rules` (the constants the code works with), `status` of the recording, `sources` with their plays and period, `playlistsSince` (see [Info page](#info-page)) |
 | `/api/settings` (also `PATCH`) | accent colour and language of the person (`X-Hub-User`, without the hub everybody is `local`) |
 | `/api/stats/summary` | totals: streams, playtime, distinct tracks/artists/albums, avg/day *(playlist ✓)* |
 | `/api/stats/streams-over-time?granularity=day\|week\|month\|year&metric=streams\|playtime` | time series *(playlist ✓)* |
@@ -121,6 +122,10 @@ Responses are gzipped (>1 KB), and the heavy read endpoints (`stats/*`, `top/*`,
 Whatever counts or ranks artists, or names the artist of an album, uses the **first artist of the track** from the catalog (`MAIN_ARTIST` with `JOIN_CATALOG` in `src/lib/mainArtist.ts`), the one the genres come from too. `Play.artistName` depends on the source ("Alan Walker, Hans Zimmer" from the poller, "Alan Walker" from the export), so grouping by it made every collaboration an artist of its own. Single songs still show the whole text. A play that is not in the catalog yet (up to 10 min for a new track) or that Spotify no longer knows falls back to its text. Albums of the same name are one row in `/api/top/albums`, with the artist that has the most plays of it.
 
 The search is the other way round and finds a play by **every** artist of its track (`src/lib/trackArtists.ts`): in `/api/recently-played?q=` and, through `moreArtists`, in the listening cloud. The names an `import` row lacks come from the catalog and are shown too, so that a hit explains itself. The switch _Nur als erster Interpret_ next to the search field narrows it to the main artist, so the number of hits is that of the rankings.
+
+### Info page
+
+_Einstellungen → So funktioniert's_ explains the rules and limits behind the numbers. Its numbers come from `/api/info` (`src/routes/info.ts`), which passes on the exported constants themselves, so a changed constant shows there by itself. The sentences are in `frontend/src/i18n/de.ts` and `en.ts` (`rule.<id>.name`, `.value`, `.text`), which box has which rule is in `frontend/src/lib/info.ts`. **When a rule changes as such, not only its number, change its sentence too.** A test fails for a rule without a box and for a gap without a value. Paths, ports, deploys and commands do not belong on that page.
 
 ## Genres
 

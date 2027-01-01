@@ -10,7 +10,7 @@ const JITTER_MS = 2_000;
 /** Allowance for API latency on top of the time since the last poll. */
 const SLACK_MS = 5_000;
 /** A play has to have run this long (at most half the track) before starting over counts as a new play. */
-const MIN_PLAYED_MS = 30_000;
+export const MIN_PLAYED_MS = 30_000;
 /** Lower bound for the window, so polls that land close together never get stricter than 10 s. */
 const MIN_WINDOW_MS = 10_000;
 
