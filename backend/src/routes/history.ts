@@ -9,6 +9,8 @@ import {
   whereClause,
 } from "../lib/dateFilter";
 import { parseLimit, parseOffset, likeCondition, num, playlistCondition } from "../lib/query";
+import { JOIN_CATALOG_SQL, MAIN_ARTIST_SQL } from "../lib/mainArtist";
+import { artistsOfTracks, furtherArtists } from "../lib/trackArtists";
 import {
   ALL_TIME_RANGE,
   cacheEntryValid,
@@ -157,13 +159,16 @@ function buildPointsPayload(
   const CAP = 500_000;
   const rows = readOnlyDb()
     .prepare(
-      `SELECT "playedAt", "trackName", "artistName", "playlistName", "durationMs"
-       FROM "Play" ${whereSql}
-       ORDER BY "playedAt" ASC
+      `SELECT p."playedAt", p."trackName", p."artistName", p."playlistName", p."durationMs",
+              ${MAIN_ARTIST_SQL}, p."spotifyId"
+       FROM "Play" p ${JOIN_CATALOG_SQL} ${whereSql}
+       ORDER BY p."playedAt" ASC
        LIMIT ${CAP}`
     )
     .raw()
-    .all(...params) as Array<[string, string, string, string | null, number]>;
+    .all(...params) as Array<
+    [string, string, string, string | null, number, string, string | null]
+  >;
 
   // Columnar payload: with ~190k rows, per-row objects cost ~26MB of JSON
   // and seconds of stringify time on the Pi. Parallel arrays (epoch ms +
@@ -174,6 +179,11 @@ function buildPointsPayload(
   const artist = new Array<string>(n);
   const playlistCol = new Array<string | null>(n);
   const d = new Array<number>(n); // durationMs, index-aligned with t
+  // Both are null for most plays, which keeps it small: the same as artist / none besides artist
+  const mainArtist = new Array<string | null>(n);
+  const moreArtists = new Array<string | null>(n);
+  const artists = artistsOfTracks();
+  const further = new Map<string, string | null>(); // the same few texts per track, over and over
   for (let i = 0; i < n; i++) {
     const r = rows[i]!;
     t[i] = Date.parse(r[0]);
@@ -181,10 +191,20 @@ function buildPointsPayload(
     artist[i] = r[2];
     playlistCol[i] = r[3] ?? null;
     d[i] = r[4];
+    mainArtist[i] = r[5] === r[2] ? null : r[5];
+    const names = r[6] === null ? undefined : artists.get(r[6]);
+    if (!names) {
+      moreArtists[i] = null;
+      continue;
+    }
+    const key = `${r[6]} ${r[2]}`;
+    let more = further.get(key);
+    if (more === undefined) further.set(key, (more = furtherArtists(r[2], names)));
+    moreArtists[i] = more;
   }
 
   const json = JSON.stringify({
-    data: { t, track, artist, playlist: playlistCol, d },
+    data: { t, track, artist, mainArtist, moreArtists, playlist: playlistCol, d },
     meta: { total: n, capped: n === CAP },
   });
   const gz = gzipSync(json, { level: 3 });

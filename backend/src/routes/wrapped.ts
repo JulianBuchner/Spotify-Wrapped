@@ -6,6 +6,7 @@ import {
   whereClause,
 } from "../lib/dateFilter";
 import { parseLimit, num } from "../lib/query";
+import { JOIN_CATALOG, MAIN_ARTIST } from "../lib/mainArtist";
 
 const wrappedRoutes: FastifyPluginAsync = async (app) => {
   // Most-streamed artist for each month.
@@ -16,21 +17,21 @@ const wrappedRoutes: FastifyPluginAsync = async (app) => {
     const where = whereClause(playedAtConditions(from, to));
 
     const rows = await prisma.$queryRaw<Array<any>>`
-      SELECT month, artistName, streams FROM (
-        SELECT strftime('%Y-%m', "playedAt", 'localtime') AS month,
-               "artistName" AS artistName,
-               COUNT(*) AS streams,
-               ROW_NUMBER() OVER (
-                 PARTITION BY strftime('%Y-%m', "playedAt", 'localtime')
-                 ORDER BY COUNT(*) DESC, "artistName" ASC
-               ) AS rn
-        FROM "Play" ${where}
-        GROUP BY month, "artistName"
+      WITH perArtist AS (
+        SELECT strftime('%Y-%m', p."playedAt", 'localtime') AS month,
+               ${MAIN_ARTIST} AS artist,
+               COUNT(*) AS streams
+        FROM "Play" p ${JOIN_CATALOG} ${where}
+        GROUP BY month, artist
+      )
+      SELECT month, artist, streams FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY month ORDER BY streams DESC, artist ASC) AS rn
+        FROM perArtist
       ) WHERE rn = 1 ORDER BY month`;
     return {
       data: rows.map((r) => ({
         month: r.month,
-        artistName: r.artistName,
+        artistName: r.artist,
         streams: num(r.streams),
       })),
     };
@@ -44,18 +45,18 @@ const wrappedRoutes: FastifyPluginAsync = async (app) => {
     const where = whereClause(playedAtConditions(from, to));
 
     const rows = await prisma.$queryRaw<Array<any>>`
-      SELECT albumName, artistName, MIN(day) AS firstObsessionDay FROM (
-        SELECT "albumName" AS albumName, "artistName" AS artistName,
-               strftime('%Y-%m-%d', "playedAt", 'localtime') AS day, COUNT(*) AS c
-        FROM "Play" ${where}
-        GROUP BY "albumName", day
+      SELECT albumName, artist, MIN(day) AS firstObsessionDay FROM (
+        SELECT p."albumName" AS albumName, ${MAIN_ARTIST} AS artist,
+               strftime('%Y-%m-%d', p."playedAt", 'localtime') AS day, COUNT(*) AS c
+        FROM "Play" p ${JOIN_CATALOG} ${where}
+        GROUP BY p."albumName", day
         HAVING c >= 2
       ) GROUP BY albumName ORDER BY firstObsessionDay`;
     return {
       data: rows.map((r) => ({
         date: r.firstObsessionDay,
         albumName: r.albumName,
-        artistName: r.artistName,
+        artistName: r.artist,
       })),
     };
   });
@@ -71,17 +72,17 @@ const wrappedRoutes: FastifyPluginAsync = async (app) => {
     const limit = parseLimit(query, 50, 200);
 
     const rows = await prisma.$queryRaw<Array<any>>`
-      SELECT "albumName" AS albumName, "artistName" AS artistName,
-             COUNT(*) AS streams, SUM("durationMs") AS playtimeMs,
-             COUNT(DISTINCT "spotifyUri") AS distinctTracksPlayed
-      FROM "Play" ${where}
-      GROUP BY "albumName"
+      SELECT p."albumName" AS albumName, ${MAIN_ARTIST} AS artist,
+             COUNT(*) AS streams, SUM(p."durationMs") AS playtimeMs,
+             COUNT(DISTINCT p."spotifyUri") AS distinctTracksPlayed
+      FROM "Play" p ${JOIN_CATALOG} ${where}
+      GROUP BY p."albumName"
       ORDER BY streams DESC
       LIMIT ${limit}`;
     return {
       data: rows.map((r) => ({
         albumName: r.albumName,
-        artistName: r.artistName,
+        artistName: r.artist,
         streams: num(r.streams),
         playtimeMs: num(r.playtimeMs),
         distinctTracksPlayed: num(r.distinctTracksPlayed),

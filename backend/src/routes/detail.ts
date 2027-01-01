@@ -7,6 +7,7 @@ import {
   whereClause,
 } from "../lib/dateFilter";
 import { num } from "../lib/query";
+import { JOIN_CATALOG, MAIN_ARTIST } from "../lib/mainArtist";
 
 const detailRoutes: FastifyPluginAsync = async (app) => {
   // Song detail by spotifyUri (Fastify URL-decodes the path param).
@@ -52,7 +53,7 @@ const detailRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
-  // Artist detail by name (query param; artist names can contain slashes).
+  // Artist detail by name as in /api/top/artists (query param; artist names can contain slashes).
   app.get("/api/artist", async (request, reply) => {
     const query = request.query as Record<string, unknown>;
     const name = typeof query.name === "string" ? query.name.trim() : "";
@@ -61,23 +62,23 @@ const detailRoutes: FastifyPluginAsync = async (app) => {
     if (error) return reply.status(400).send({ error });
 
     const conditions = [
-      Prisma.sql`"artistName" = ${name}`,
+      Prisma.sql`${MAIN_ARTIST} = ${name}`,
       ...playedAtConditions(from, to),
     ];
     const where = whereClause(conditions);
 
     const [agg, topTracks, topAlbums] = await Promise.all([
       prisma.$queryRaw<Array<any>>`
-        SELECT COUNT(*) AS streams, SUM("durationMs") AS playtimeMs,
-               COUNT(DISTINCT "spotifyUri") AS distinctTracks,
-               MIN("playedAt") AS firstPlayedAt, MAX("playedAt") AS lastPlayedAt
-        FROM "Play" ${where}`,
+        SELECT COUNT(*) AS streams, SUM(p."durationMs") AS playtimeMs,
+               COUNT(DISTINCT p."spotifyUri") AS distinctTracks,
+               MIN(p."playedAt") AS firstPlayedAt, MAX(p."playedAt") AS lastPlayedAt
+        FROM "Play" p ${JOIN_CATALOG} ${where}`,
       prisma.$queryRaw<Array<any>>`
-        SELECT "spotifyUri" AS spotifyUri, "trackName" AS trackName, COUNT(*) AS streams
-        FROM "Play" ${where} GROUP BY "spotifyUri" ORDER BY streams DESC LIMIT 10`,
+        SELECT p."spotifyUri" AS spotifyUri, p."trackName" AS trackName, COUNT(*) AS streams
+        FROM "Play" p ${JOIN_CATALOG} ${where} GROUP BY p."spotifyUri" ORDER BY streams DESC LIMIT 10`,
       prisma.$queryRaw<Array<any>>`
-        SELECT "albumName" AS albumName, COUNT(*) AS streams
-        FROM "Play" ${where} GROUP BY "albumName" ORDER BY streams DESC LIMIT 10`,
+        SELECT p."albumName" AS albumName, COUNT(*) AS streams
+        FROM "Play" p ${JOIN_CATALOG} ${where} GROUP BY p."albumName" ORDER BY streams DESC LIMIT 10`,
     ]);
 
     const r = agg[0] ?? {};
@@ -109,20 +110,20 @@ const detailRoutes: FastifyPluginAsync = async (app) => {
     if (error) return reply.status(400).send({ error });
 
     const conditions = [
-      Prisma.sql`"albumName" = ${name}`,
+      Prisma.sql`p."albumName" = ${name}`,
       ...playedAtConditions(from, to),
     ];
     const where = whereClause(conditions);
 
     const [agg, tracks] = await Promise.all([
       prisma.$queryRaw<Array<any>>`
-        SELECT "artistName" AS artistName, COUNT(*) AS streams, SUM("durationMs") AS playtimeMs,
-               COUNT(DISTINCT "spotifyUri") AS distinctTracks,
-               MIN("playedAt") AS firstPlayedAt, MAX("playedAt") AS lastPlayedAt
-        FROM "Play" ${where}`,
+        SELECT ${MAIN_ARTIST} AS artist, COUNT(*) AS streams, SUM(p."durationMs") AS playtimeMs,
+               COUNT(DISTINCT p."spotifyUri") AS distinctTracks,
+               MIN(p."playedAt") AS firstPlayedAt, MAX(p."playedAt") AS lastPlayedAt
+        FROM "Play" p ${JOIN_CATALOG} ${where}`,
       prisma.$queryRaw<Array<any>>`
         SELECT "spotifyUri" AS spotifyUri, "trackName" AS trackName, COUNT(*) AS streams
-        FROM "Play" ${where} GROUP BY "spotifyUri" ORDER BY streams DESC`,
+        FROM "Play" p ${where} GROUP BY "spotifyUri" ORDER BY streams DESC`,
     ]);
 
     const r = agg[0] ?? {};
@@ -130,7 +131,7 @@ const detailRoutes: FastifyPluginAsync = async (app) => {
     return {
       data: {
         albumName: name,
-        artistName: r.artistName,
+        artistName: r.artist,
         streams: num(r.streams),
         playtimeMs: num(r.playtimeMs),
         distinctTracks: num(r.distinctTracks),

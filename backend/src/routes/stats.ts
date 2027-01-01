@@ -7,6 +7,7 @@ import {
   whereClause,
 } from "../lib/dateFilter";
 import { num, playlistCondition } from "../lib/query";
+import { JOIN_CATALOG, MAIN_ARTIST } from "../lib/mainArtist";
 
 const GRANULARITY_FORMAT: Record<string, string> = {
   day: "%Y-%m-%d",
@@ -38,13 +39,13 @@ const statsRoutes: FastifyPluginAsync = async (app) => {
 
     const rows = await prisma.$queryRaw<Array<any>>`
       SELECT COUNT(*) AS totalStreams,
-             SUM("durationMs") AS totalPlaytimeMs,
-             COUNT(DISTINCT "spotifyUri") AS distinctTracks,
-             COUNT(DISTINCT "artistName") AS distinctArtists,
-             COUNT(DISTINCT "albumName") AS distinctAlbums,
-             MIN("playedAt") AS firstPlay,
-             MAX("playedAt") AS lastPlay
-      FROM "Play" ${where}`;
+             SUM(p."durationMs") AS totalPlaytimeMs,
+             COUNT(DISTINCT p."spotifyUri") AS distinctTracks,
+             COUNT(DISTINCT ${MAIN_ARTIST}) AS distinctArtists,
+             COUNT(DISTINCT p."albumName") AS distinctAlbums,
+             MIN(p."playedAt") AS firstPlay,
+             MAX(p."playedAt") AS lastPlay
+      FROM "Play" p ${JOIN_CATALOG} ${where}`;
     const r = rows[0] ?? {};
     const totalPlaytimeMs = num(r.totalPlaytimeMs);
 

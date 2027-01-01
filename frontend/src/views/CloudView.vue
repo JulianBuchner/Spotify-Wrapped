@@ -3,6 +3,7 @@
 import { computed, ref } from 'vue'
 import { query, useData } from '@/api/plays'
 import ListeningCloud from '@/components/ListeningCloud.vue'
+import FirstArtistChip from '@/components/FirstArtistChip.vue'
 import PlayFilterBar from '@/components/PlayFilterBar.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import AreaView from '@/components/ui/AreaView.vue'
@@ -19,7 +20,7 @@ import { formatNumber } from '@/i18n/format'
 import { streams } from '@/lib/plays'
 import type { HistoryPoints } from '@shared/types'
 
-const filter = usePlayFilter('thisWeek', { mark: '' })
+const filter = usePlayFilter('thisWeek', { mark: '', first: '' })
 const history = useData<HistoryPoints>(() => query('/history/points', filter.params.value))
 const total = computed(() => history.data.value?.t.length ?? 0)
 
@@ -47,6 +48,7 @@ const zoomY = ref(0)
         :label="t('cloud.mark')"
         :placeholder="t('cloud.mark')"
       />
+      <FirstArtistChip v-model="filter.values.first" :search="mark" />
     </PlayFilterBar>
 
     <LoadState
@@ -105,6 +107,7 @@ const zoomY = ref(0)
             v-model:zoom-y="zoomY"
             :points="history.data.value!"
             :mark="mark"
+            :first-artist="filter.values.first === '1'"
             @marked="marked = $event"
           />
         </BusyArea>

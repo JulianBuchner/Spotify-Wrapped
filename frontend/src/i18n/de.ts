@@ -50,6 +50,7 @@ export const appDe = {
   'filter.playlist': 'Playlist',
   'filter.allPlaylists': 'Alle Playlists',
   'filter.unknownPlaylist': 'Unbekannte Playlist',
+  'filter.firstArtist': 'Nur als erster Interpret',
 
   'per.day': 'pro Tag',
   'per.week': 'pro Woche',

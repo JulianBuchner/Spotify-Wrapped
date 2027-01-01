@@ -51,6 +51,7 @@ export const appEn: Record<keyof typeof appDe, string> = {
   'filter.playlist': 'Playlist',
   'filter.allPlaylists': 'All playlists',
   'filter.unknownPlaylist': 'Unknown playlist',
+  'filter.firstArtist': 'Only as first artist',
 
   'per.day': 'per day',
   'per.week': 'per week',

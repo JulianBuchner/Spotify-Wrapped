@@ -4,7 +4,8 @@ import { prisma } from "../db";
 import { buildPlayedAtFilter, playedAtConditions, whereClause } from "../lib/dateFilter";
 import { num, playlistCondition } from "../lib/query";
 import { denseBuckets } from "../lib/buckets";
-import { coverageReport, ruleTable, safeJsonArray } from "../catalog";
+import { JOIN_CATALOG } from "../lib/mainArtist";
+import { coverageReport, IS_MAIN_ARTIST, ruleTable, safeJsonArray } from "../catalog";
 import { ARTIST_OVERRIDES, BROAD_GROUPS, GENRE_GROUPS, broadFor } from "../data/genreGroups";
 
 // ---------------------------------------------------------------------------
@@ -51,10 +52,6 @@ function scopedConditions(query: Record<string, unknown>, from?: Date, to?: Date
   if (pl) conditions.push(pl);
   return conditions;
 }
-
-const JOIN_CATALOG = Prisma.sql`
-  LEFT JOIN "Track" t ON t."spotifyId" = p."spotifyId"
-  LEFT JOIN "Artist" a ON a."spotifyId" = t."primaryArtistId"`;
 
 const labelByKey = new Map(GENRE_GROUPS.map((g) => [g.key, g.label]));
 const broadLabelByKey = new Map(BROAD_GROUPS.map((g) => [g.key, g.label]));
@@ -320,7 +317,7 @@ const genresRoutes: FastifyPluginAsync = async (app) => {
 
     const [artistRows, playRows] = await Promise.all([
       prisma.$queryRaw<Array<any>>`
-        SELECT "group" AS key, COUNT(*) AS artists FROM "Artist" GROUP BY "group"`,
+        SELECT "group" AS key, COUNT(*) AS artists FROM "Artist" WHERE ${IS_MAIN_ARTIST} GROUP BY "group"`,
       prisma.$queryRaw<Array<any>>`
         SELECT a."group" AS key, SUM(p."durationMs") AS ms, COUNT(*) AS streams
         FROM "Play" p ${JOIN_CATALOG} ${where} GROUP BY 1`,

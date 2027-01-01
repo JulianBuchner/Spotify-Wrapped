@@ -268,7 +268,7 @@ function rebuildBuffers() {
     const d = Math.max(0, Math.min(pts.d[i]!, DAY_MS))
     const m0 = Math.min(MIN_IN_DAY, (time - curStart) / 60_000)
     const m1 = m0 + d / 60_000
-    const g = groupOfRank(rankOf.get(pts.artist[i]!) ?? -1)
+    const g = groupOfRank(rankOf.get(pts.mainArtist[i] ?? pts.artist[i]!) ?? -1)
 
     dayPlays[curIdx]!++
     dayMs[curIdx]! += d

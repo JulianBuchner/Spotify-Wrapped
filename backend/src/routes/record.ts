@@ -10,6 +10,7 @@ import {
 import { num, playlistCondition } from "../lib/query";
 import { readOnlyDb } from "../lib/rawDb";
 import { denseBuckets } from "../lib/buckets";
+import { JOIN_CATALOG, MAIN_ARTIST } from "../lib/mainArtist";
 
 // ---------------------------------------------------------------------------
 // /api/record/* — the data behind the "Record" view (one ring per day vinyl
@@ -33,9 +34,9 @@ function pickGranularity(query: Record<string, unknown>, def = "month"): string 
   return GRANULARITY_FORMAT[g] ? g : def;
 }
 
-/** COUNT(*) for streams (default), SUM(durationMs) for playtime. */
+/** COUNT(*) for streams (default), SUM(durationMs) for playtime. For "Play" p. */
 function metricExpr(query: Record<string, unknown>): Prisma.Sql {
-  return query.metric === "playtime" ? Prisma.sql`SUM("durationMs")` : Prisma.sql`COUNT(*)`;
+  return query.metric === "playtime" ? Prisma.sql`SUM(p."durationMs")` : Prisma.sql`COUNT(*)`;
 }
 
 function parseInt_(v: unknown, def: number, min: number, max: number): number {
@@ -179,7 +180,7 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
       SELECT CAST(strftime('%w', "playedAt", 'localtime') AS INTEGER) AS weekday,
              CAST(strftime('%H', "playedAt", 'localtime') AS INTEGER) AS hour,
              ${metric} AS value
-      FROM "Play" ${where}
+      FROM "Play" p ${where}
       GROUP BY weekday, hour ORDER BY weekday, hour`;
     return {
       data: rows
@@ -200,12 +201,12 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
     const top = parseInt_(query.top, 10, 1, 20);
 
     const topRows = await prisma.$queryRaw<Array<any>>`
-      SELECT "artistName" AS artistName, ${metric} AS value
-      FROM "Play" ${where}
-      GROUP BY "artistName"
-      ORDER BY value DESC, "artistName" ASC
+      SELECT ${MAIN_ARTIST} AS artist, ${metric} AS value
+      FROM "Play" p ${JOIN_CATALOG} ${where}
+      GROUP BY artist
+      ORDER BY value DESC, artist ASC
       LIMIT ${top}`;
-    const artists: string[] = topRows.map((r) => String(r.artistName));
+    const artists: string[] = topRows.map((r) => String(r.artist));
     if (artists.length === 0) {
       return { data: { buckets: [], artists: [], values: [], other: [] } };
     }
@@ -214,10 +215,10 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
     // the result stays at most (#buckets × (N + 1)) rows.
     const rows = await prisma.$queryRaw<Array<any>>`
       SELECT strftime(${fmt}, "playedAt", 'localtime') AS bucket,
-             CASE WHEN "artistName" IN (${Prisma.join(artists)}) THEN "artistName" ELSE '' END AS artistName,
+             CASE WHEN ${MAIN_ARTIST} IN (${Prisma.join(artists)}) THEN ${MAIN_ARTIST} ELSE '' END AS artist,
              ${metric} AS value
-      FROM "Play" ${where}
-      GROUP BY bucket, artistName ORDER BY bucket`;
+      FROM "Play" p ${JOIN_CATALOG} ${where}
+      GROUP BY bucket, artist ORDER BY bucket`;
 
     // dense buckets (empty ones included) so the time axis keeps its gaps
     const buckets = await denseBuckets(fmt, where);
@@ -228,7 +229,7 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
     for (const r of rows) {
       const bi = bucketIndex.get(String(r.bucket));
       if (bi === undefined) continue;
-      const ai = artistIndex.get(String(r.artistName));
+      const ai = artistIndex.get(String(r.artist));
       if (ai === undefined) other[bi] += num(r.value);
       else values[ai]![bi] += num(r.value);
     }
@@ -241,25 +242,25 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
     const { from, to, error } = buildPlayedAtFilter(query);
     if (error) return reply.status(400).send({ error });
     const where = scopedWhere(query, from, to);
-    const metric = metricExpr(query);
+    const rankedBy = query.metric === "playtime" ? Prisma.sql`playtimeMs` : Prisma.sql`streams`;
 
     const rows = await prisma.$queryRaw<Array<any>>`
-      SELECT year, artistName, streams, playtimeMs FROM (
-        SELECT CAST(strftime('%Y', "playedAt", 'localtime') AS INTEGER) AS year,
-               "artistName" AS artistName,
+      WITH perArtist AS (
+        SELECT CAST(strftime('%Y', p."playedAt", 'localtime') AS INTEGER) AS year,
+               ${MAIN_ARTIST} AS artist,
                COUNT(*) AS streams,
-               SUM("durationMs") AS playtimeMs,
-               ROW_NUMBER() OVER (
-                 PARTITION BY strftime('%Y', "playedAt", 'localtime')
-                 ORDER BY ${metric} DESC, "artistName" ASC
-               ) AS rn
-        FROM "Play" ${where}
-        GROUP BY year, "artistName"
+               SUM(p."durationMs") AS playtimeMs
+        FROM "Play" p ${JOIN_CATALOG} ${where}
+        GROUP BY year, artist
+      )
+      SELECT year, artist, streams, playtimeMs FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY year ORDER BY ${rankedBy} DESC, artist ASC) AS rn
+        FROM perArtist
       ) WHERE rn = 1 ORDER BY year`;
     return {
       data: rows.map((r) => ({
         year: num(r.year),
-        artistName: r.artistName,
+        artistName: r.artist,
         streams: num(r.streams),
         playtimeMs: num(r.playtimeMs),
       })),
@@ -390,21 +391,21 @@ const recordRoutes: FastifyPluginAsync = async (app) => {
 
     const rows = await prisma.$queryRaw<Array<any>>`
       WITH firstYear AS (
-        SELECT "artistName", CAST(strftime('%Y', MIN("playedAt"), 'localtime') AS INTEGER) AS fy
-        FROM "Play" GROUP BY "artistName"
+        SELECT ${MAIN_ARTIST} AS artist, CAST(strftime('%Y', MIN(p."playedAt"), 'localtime') AS INTEGER) AS fy
+        FROM "Play" p ${JOIN_CATALOG} GROUP BY artist
       ),
       perArtist AS (
         SELECT CAST(strftime('%Y', p."playedAt", 'localtime') AS INTEGER) AS year,
-               p."artistName" AS artistName,
+               ${MAIN_ARTIST} AS artist,
                ${metric} AS value
-        FROM "Play" p ${where}
-        GROUP BY year, p."artistName"
+        FROM "Play" p ${JOIN_CATALOG} ${where}
+        GROUP BY year, artist
       ),
       ranked AS (
-        SELECT pa.year, pa.artistName, pa.value,
-               ROW_NUMBER() OVER (PARTITION BY pa.year ORDER BY pa.value DESC, pa.artistName ASC) AS rn,
+        SELECT pa.year, pa.value,
+               ROW_NUMBER() OVER (PARTITION BY pa.year ORDER BY pa.value DESC, pa.artist ASC) AS rn,
                (f.fy = pa.year) AS isNew
-        FROM perArtist pa JOIN firstYear f ON f."artistName" = pa.artistName
+        FROM perArtist pa JOIN firstYear f ON f.artist = pa.artist
       )
       SELECT year,
              SUM(value) AS total,

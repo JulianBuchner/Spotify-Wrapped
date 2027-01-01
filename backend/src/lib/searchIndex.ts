@@ -1,4 +1,5 @@
 import { prisma } from "../db";
+import { JOIN_CATALOG, MAIN_ARTIST } from "./mainArtist";
 
 export interface SongEntry {
   spotifyUri: string;
@@ -75,11 +76,13 @@ async function build(): Promise<IndexCache> {
     },
   });
 
+  const mains = await prisma.$queryRaw<Array<{ albumName: string | null; artist: string }>>`
+    SELECT DISTINCT p."albumName" AS albumName, ${MAIN_ARTIST} AS artist FROM "Play" p ${JOIN_CATALOG}`;
   const artistSet = new Set<string>();
   const albumMap = new Map<string, string>();
-  for (const r of rows) {
-    artistSet.add(r.artistName);
-    if (r.albumName) albumMap.set(r.albumName, r.artistName);
+  for (const r of mains) {
+    artistSet.add(r.artist);
+    if (r.albumName) albumMap.set(r.albumName, r.artist);
   }
 
   cache = {

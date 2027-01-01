@@ -29,8 +29,6 @@ export const pendingTrackIds = new Set<string>();
 const BATCH = 50;
 const PACE_MS = 150;
 const REFRESH_AFTER_DAYS = 90;
-/** Secondary artists (artistIds[1..]) are fetched only when few are missing — not used for grouping. */
-const MAX_EXTRA_ARTISTS = 1000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -256,12 +254,8 @@ export async function enrichCatalog(opts: EnrichOptions): Promise<EnrichResult> 
     WHERE j.value NOT IN (SELECT "spotifyId" FROM "Artist")
       AND (t."primaryArtistId" IS NULL OR j.value != t."primaryArtistId")`;
   const primarySet = new Set(primaryIds);
+  // Further artists (artistIds[1..]) count for nothing, but the search finds a play by their names.
   const extraIds = extraRows.map((r) => r.id).filter((id) => !primarySet.has(id));
-  let fetchExtra = extraIds;
-  if (extraIds.length > MAX_EXTRA_ARTISTS) {
-    log(`artists: skipping ${extraIds.length} secondary artists (> ${MAX_EXTRA_ARTISTS}, not needed for grouping)`);
-    fetchExtra = [];
-  }
 
   let refreshIds: string[] = [];
   if (opts.refresh) {
@@ -276,11 +270,11 @@ export async function enrichCatalog(opts: EnrichOptions): Promise<EnrichResult> 
 
   const fetchPlan: Array<{ ids: string[]; kind: "primary" | "extra" | "refresh" }> = [
     ...chunk(primaryIds, BATCH).map((ids) => ({ ids, kind: "primary" as const })),
-    ...chunk(fetchExtra, BATCH).map((ids) => ({ ids, kind: "extra" as const })),
+    ...chunk(extraIds, BATCH).map((ids) => ({ ids, kind: "extra" as const })),
     ...chunk(refreshIds, BATCH).map((ids) => ({ ids, kind: "refresh" as const })),
   ];
-  if (primaryIds.length || fetchExtra.length) {
-    log(`artists: ${primaryIds.length} primary + ${fetchExtra.length} secondary missing in ${fetchPlan.length} batches`);
+  if (primaryIds.length || extraIds.length) {
+    log(`artists: ${primaryIds.length} primary + ${extraIds.length} secondary missing in ${fetchPlan.length} batches`);
   }
   for (let i = 0; i < fetchPlan.length; i++) {
     const { ids, kind } = fetchPlan[i]!;
@@ -314,7 +308,7 @@ export async function enrichCatalog(opts: EnrichOptions): Promise<EnrichResult> 
 // ---------------------------------------------------------------------------
 // Coverage report — printed by the script and returned by /api/genres/summary.
 // `conditions` scope the play log (window + playlist); the artist/track counts
-// are always global.
+// are always global. Only main artists count, the others are there for the search.
 // ---------------------------------------------------------------------------
 
 export interface CoverageReport {
@@ -329,14 +323,17 @@ export interface CoverageReport {
   unmappedArtists: Array<{ artistName: string; ms: number; streams: number; genres: string[] }>;
 }
 
+/** Condition on "Artist": the first artist of at least one track. */
+export const IS_MAIN_ARTIST = Prisma.sql`"spotifyId" IN (SELECT "primaryArtistId" FROM "Track")`;
+
 export async function coverageReport(conditions: Prisma.Sql[] = []): Promise<CoverageReport> {
   const where = whereClause(conditions);
   const whereUnmapped = whereClause([...conditions, Prisma.sql`a."group" IS NULL`]);
   const [counts, cov, last, genres, artists] = await Promise.all([
     prisma.$queryRaw<Array<any>>`
-      SELECT (SELECT COUNT(*) FROM "Artist") AS artistsTotal,
-             (SELECT COUNT(*) FROM "Artist" WHERE json_array_length("genres") > 0) AS artistsWithGenres,
-             (SELECT COUNT(*) FROM "Artist" WHERE "group" IS NOT NULL) AS artistsWithGroup,
+      SELECT (SELECT COUNT(*) FROM "Artist" WHERE ${IS_MAIN_ARTIST}) AS artistsTotal,
+             (SELECT COUNT(*) FROM "Artist" WHERE ${IS_MAIN_ARTIST} AND json_array_length("genres") > 0) AS artistsWithGenres,
+             (SELECT COUNT(*) FROM "Artist" WHERE ${IS_MAIN_ARTIST} AND "group" IS NOT NULL) AS artistsWithGroup,
              (SELECT COUNT(*) FROM "Track") AS tracksTotal,
              (SELECT COUNT(*) FROM "Track" WHERE "primaryArtistId" IS NULL) AS tracksUnresolved`,
     prisma.$queryRaw<Array<any>>`

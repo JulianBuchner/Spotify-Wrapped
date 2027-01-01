@@ -54,7 +54,7 @@ Plays recorded before the context feature existed have `null` context columns; S
 | `Play` column | Meaning |
 |---|---|
 | `spotifyUri`, `spotifyId` | track identity |
-| `trackName`, `artistName`, `albumName` | denormalized display fields |
+| `trackName`, `artistName`, `albumName` | denormalized display fields; `artistName` has every artist of the track in `api` and `recent` rows, only the album artist in `import` rows, so never group by it (see [Main artist](#main-artist)) |
 | `playedAt`, `durationMs` | when the play started + ms actually listened (import: `ms_played`; api: grows with every poll while the track plays) |
 | `trackDurationMs` | full track length, `api` and `recent` rows only |
 | `contextType`, `contextUri`, `playlistName` | what it was played *from* |
@@ -90,10 +90,10 @@ Plays are stored as moments in UTC. Every hour, day, week, month and year in an 
 | `/api/stats/duration-distribution?bucketSize=15` | song-length histogram |
 | `/api/top/:entity` (`songs\|artists\|albums\|playlists`) | ranked lists, `?sort=streams\|playtime`, paginated; `?total=0` skips the costly distinct-group count *(playlist ✓ for non-playlist entities)* |
 | `/api/playlists` | distinct playlists seen *within the date window*, for filter dropdowns |
-| `/api/recently-played?limit=&cursor=&q=` + date/playlist filters | plays newest first, one page at a time (`nextCursor` continues below the last row; `total` with the first page, `days` with the count of every day on the page) |
+| `/api/recently-played?limit=&cursor=&q=` + date/playlist filters | plays newest first, one page at a time; `q` matches the track, any of its artists or the album, with `first=1` only the [main artist](#main-artist), `artistName` has all artists the catalog knows (`nextCursor` continues below the last row; `total` with the first page, `days` with the count of every day on the page) |
 | `/api/forgotten` | high historic plays, silent for 30+ days |
 | `/api/history?q=&limit=&offset=` | paginated raw play log, searchable |
-| `/api/history/points` | columnar per-play feed for the listening cloud and the record (parallel arrays `t/track/artist/playlist/d`, `d` = ms listened) *(playlist ✓)* |
+| `/api/history/points` | columnar per-play feed for the listening cloud and the record (parallel arrays `t/track/artist/mainArtist/moreArtists/playlist/d`, `d` = ms listened, `mainArtist` = `null` where it equals `artist`, `moreArtists` = the artists of the track that `artist` lacks or `null`) *(playlist ✓)* |
 | `/api/search?q=&types=` | fuzzy search across songs/artists/albums |
 | `/api/song/:spotifyUri`, `/api/artist?name=`, `/api/album?name=` | detail + timelines |
 | `/api/wrapped/top-artist-per-month`, `/api/wrapped/album-obsessions`, `/api/wrapped/top-albums` | wrapped-style fun facts |
@@ -116,6 +116,12 @@ Responses are gzipped (>1 KB), and the heavy read endpoints (`stats/*`, `top/*`,
 
 **Data version** (`src/lib/dataVersion.ts`): the all-time entries of those long-TTL paths and of `history/points` stay valid past their TTL — up to a 6 h safety cap — as long as the data has not changed since they were built; after a change they stay valid for one more TTL, so new plays still show up within the TTL and visitors never meet a cold gap. The version is a counter bumped after every in-process write the views depend on (poller: play insert and listened-time update; catalog: `Track`/`Artist` rows and genre groups) plus a probe of `PRAGMA data_version` every 30 s, which changes only when another process commits (`npm run enrich:catalog`, backfills, imports) — the server's own token refreshes and the nightly backup do not count. The view prewarm (every 14 min) and the points prewarm (every 4 min) therefore only rebuild entries that are missing, outdated or near the cap (journal: `view prewarm done … reason=…` vs. `view prewarm skipped (data unchanged)`; points rebuilds log `points prewarm done`); while nobody listens they do nothing. ytd and last_year move with the clock and keep the plain 15 min TTL. A new write path that changes what the views show must call `bumpDataVersion()` after it commits.
 
+### Main artist
+
+Whatever counts or ranks artists, or names the artist of an album, uses the **first artist of the track** from the catalog (`MAIN_ARTIST` with `JOIN_CATALOG` in `src/lib/mainArtist.ts`), the one the genres come from too. `Play.artistName` depends on the source ("Alan Walker, Hans Zimmer" from the poller, "Alan Walker" from the export), so grouping by it made every collaboration an artist of its own. Single songs still show the whole text. A play that is not in the catalog yet (up to 10 min for a new track) or that Spotify no longer knows falls back to its text. Albums of the same name are one row in `/api/top/albums`, with the artist that has the most plays of it.
+
+The search is the other way round and finds a play by **every** artist of its track (`src/lib/trackArtists.ts`): in `/api/recently-played?q=` and, through `moreArtists`, in the listening cloud. The names an `import` row lacks come from the catalog and are shown too, so that a hit explains itself. The switch _Nur als erster Interpret_ next to the search field narrows it to the main artist, so the number of hits is that of the rankings.
+
 ## Genres
 
 Spotify only exposes genres **per artist**, through the `genres` field of `GET /artists` — a field
@@ -124,8 +130,8 @@ with `[]`). So the catalog fetches it once and **stores** it; nothing reads genr
 
 - **Pipeline** (`src/catalog.ts`, `enrichCatalog`): distinct `Play.spotifyId` without a `Track` row →
   `GET /tracks?ids=` (50 per call) → distinct `Track.primaryArtistId` without an `Artist` row →
-  `GET /artists?ids=` → `assignGroups()`. Secondary artists (`artistIds[1..]`) are only fetched when
-  fewer than 1,000 are missing; they are not used for grouping. Calls are paced at ~150 ms, HTTP 429
+  `GET /artists?ids=` → `assignGroups()`. Secondary artists (`artistIds[1..]`) are fetched too,
+  only for the search: they are not used for grouping and do not count in the coverage. Calls are paced at ~150 ms, HTTP 429
   honours `Retry-After` (max 5 tries). A play's genres are those of its track's **primary** artist.
 - **Kept current by the server**: the poller queues the id of every inserted play whose track is not
   in the catalog yet (`pendingTrackIds`); `server.ts` drains that set every 10 min with the same code

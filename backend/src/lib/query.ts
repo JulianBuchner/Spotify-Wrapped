@@ -23,9 +23,10 @@ export function parseOrder(query: Record<string, unknown>): "ASC" | "DESC" {
   return query.order === "asc" ? "ASC" : "DESC";
 }
 
-/** Case-insensitive LIKE %q% on a known column (mirrors /api/stats/artist). */
-export function likeCondition(column: string, q: string): Prisma.Sql {
-  return Prisma.sql`LOWER(${Prisma.raw(`"${column}"`)}) LIKE '%' || LOWER(${q}) || '%'`;
+/** Case-insensitive LIKE %q% on a known column or expression (mirrors /api/stats/artist). */
+export function likeCondition(column: string | Prisma.Sql, q: string): Prisma.Sql {
+  const expr = typeof column === "string" ? Prisma.raw(`"${column}"`) : column;
+  return Prisma.sql`LOWER(${expr}) LIKE '%' || LOWER(${q}) || '%'`;
 }
 
 /**

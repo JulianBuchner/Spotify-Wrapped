@@ -20,6 +20,8 @@ const props = defineProps<{
   points: HistoryPoints
   /** Plays whose track or artist contains this text stand out. */
   mark?: string
+  /** Look for `mark` only in the artist a play counts for. */
+  firstArtist?: boolean
 }>()
 /** Zoom as 0 to 100, for a slider. */
 const zoomX = defineModel<number>('zoomX', { default: 0 })
@@ -52,7 +54,7 @@ const tooltip = ref<{ x: number; y: number; index: number } | null>(null)
 let hours = new Float64Array(0)
 /** 1 = marked; null = nothing to look for. */
 let marked: Uint8Array | null = null
-/** Lower case, made with the first search. */
+/** What `mark` is looked for in, in lower case, made with the first search. */
 let words: string[] | null = null
 
 function readPlays() {
@@ -66,14 +68,22 @@ function readPlays() {
   readMark()
 }
 
+/** Everyone on the track, so that a mark by any of them also shows in the tooltip. */
+function artistsOf(index: number): string {
+  const { artist, moreArtists } = props.points
+  return [artist[index], moreArtists[index]].filter(Boolean).join(', ')
+}
+
 function readMark() {
   const text = props.mark?.trim().toLowerCase()
   if (!text) {
     marked = null
     return emit('marked', null)
   }
-  const { track, artist } = props.points
-  words ??= track.map((name, i) => `${name}\n${artist[i]}`.toLowerCase())
+  const { track, artist, mainArtist } = props.points
+  words ??= track.map((name, i) =>
+    (props.firstArtist ? (mainArtist[i] ?? artist[i]!) : `${name}\n${artistsOf(i)}`).toLowerCase(),
+  )
   marked = Uint8Array.from(words, (word) => (word.includes(text) ? 1 : 0))
   emit(
     'marked',
@@ -406,11 +416,11 @@ function wheel(e: WheelEvent) {
 const play = computed(() => {
   if (!tooltip.value) return null
   const { index } = tooltip.value
-  const { t: times, track, artist, playlist } = props.points
+  const { t: times, track, playlist } = props.points
   return {
     when: `${formatDate(toDay(new Date(times[index]!)))}, ${formatClock(times[index]!)}`,
     track: track[index],
-    artist: artist[index],
+    artist: artistsOf(index),
     from: playlist[index] ? t('cloud.from', { name: playlist[index]! }) : null,
   }
 })
@@ -455,6 +465,14 @@ watch(
   () => {
     readPlays()
     fit()
+  },
+)
+watch(
+  () => props.firstArtist,
+  () => {
+    words = null
+    readMark()
+    schedule()
   },
 )
 watch(

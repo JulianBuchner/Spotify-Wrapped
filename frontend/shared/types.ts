@@ -73,7 +73,12 @@ export interface HistoryPoints {
   /** Milliseconds listened. */
   d: number[]
   track: string[]
+  /** The artists as recorded, to show. The data export only has the artist of the album. */
   artist: string[]
+  /** Further artists of the track that `artist` lacks. Null = none. */
+  moreArtists: (string | null)[]
+  /** The artist it counts for in rankings. Null = the same text as `artist`. */
+  mainArtist: (string | null)[]
   playlist: (string | null)[]
 }
 

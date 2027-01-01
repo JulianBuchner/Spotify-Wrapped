@@ -3,6 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { api, errorMessage } from '@/api/client'
 import { query } from '@/api/plays'
+import FirstArtistChip from '@/components/FirstArtistChip.vue'
 import PlayFilterBar from '@/components/PlayFilterBar.vue'
 import AppIcon from '@/components/ui/AppIcon.vue'
 import BusyArea from '@/components/ui/BusyArea.vue'
@@ -26,10 +27,15 @@ const AT_TOP_PX = 300
 /** The next page loads before the end is in sight. */
 const REACH_PX = 800
 
-const filter = usePlayFilter('all', { q: '' })
+const filter = usePlayFilter('all', { q: '', first: '' })
 const search = useDebounced(() => filter.values.q.trim())
 const path = computed(() =>
-  query('/recently-played', { ...filter.params.value, q: search.value, limit: PAGE }),
+  query('/recently-played', {
+    ...filter.params.value,
+    q: search.value,
+    first: search.value && filter.values.first === '1' ? '1' : '',
+    limit: PAGE,
+  }),
 )
 
 const plays = shallowRef<Play[]>([])
@@ -182,6 +188,7 @@ const groups = computed(() => {
         :label="t('recent.search')"
         :placeholder="t('recent.search')"
       />
+      <FirstArtistChip v-model="filter.values.first" :search="search" />
     </PlayFilterBar>
 
     <LoadState
